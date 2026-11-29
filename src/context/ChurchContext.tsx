@@ -844,13 +844,28 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const deleteHost = async (hostId: string) => {
-    if (!currentHost || currentHost.role !== 'Responsable') {
-      throw new Error("Seul un Responsable peut supprimer un profil Invité.");
+    if (!currentHost || (currentHost.role !== 'Responsable' && currentHost.role !== "Chef d'équipe")) {
+      throw new Error("Droits insuffisants pour supprimer un hôte d'accueil.");
     }
     const target = hosts.find((h) => h.id === hostId);
     if (!target) throw new Error('Hôte introuvable.');
-    if (target.role !== 'Invité') {
-      throw new Error("Seuls les profils « Invité » peuvent être supprimés. Utilisez la suspension pour les autres profils.");
+    if (target.id === currentHost.id) {
+      throw new Error('Vous ne pouvez pas supprimer votre propre compte.');
+    }
+    if (target.subRole === 'Responsable principal') {
+      throw new Error("Impossible de supprimer le Responsable principal. Effectuez d'abord une passation.");
+    }
+    if (
+      currentHost.role === "Chef d'équipe" &&
+      (target.teamId !== currentHost.teamId || target.role !== 'Accompagnateur')
+    ) {
+      throw new Error("Un Chef d'équipe ne peut supprimer que les Accompagnateurs de son propre équipe.");
+    }
+    const leadingTeam = teams.find((t) => t.leaderId === hostId);
+    if (leadingTeam) {
+      throw new Error(
+        `Impossible de supprimer ${target.firstNames} ${target.lastName} car il/elle dirige l'équipe « ${leadingTeam.name} ». Désignez d'abord un autre Chef d'équipe.`
+      );
     }
     try {
       await deleteDoc(doc(db, 'hosts', hostId));
