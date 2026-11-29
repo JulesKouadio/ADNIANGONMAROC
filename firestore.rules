@@ -23,6 +23,14 @@ service cloud.firestore {
       return !(field in data) || (data[field] is bool);
     }
 
+    function isOptNumber(data, field) {
+      return !(field in data) || (data[field] is number);
+    }
+
+    function isOptBoundedList(data, field, maxLen) {
+      return !(field in data) || (data[field] is list && data[field].size() <= maxLen);
+    }
+
     function isValidHost(data) {
       return data.keys().hasAll([
         'username', 'passwordHash', 'mustSetPassword', 'lastName',
@@ -30,8 +38,11 @@ service cloud.firestore {
       ])
       && data.keys().hasOnly([
         'id', 'username', 'passwordHash', 'mustSetPassword', 'lastName',
-        'firstNames', 'phone', 'location', 'role', 'subRole', 'teamId', 'teamName',
-        'status', 'createdAt', 'updatedAt'
+        'firstNames', 'phone', 'gender', 'birthDateShort', 'commune', 'quartier', 'gps', 'location',
+        'role', 'subRole', 'teamId', 'teamName', 'status',
+        'suspendedWithTeam', 'suspensionCount', 'reinstatementCount',
+        'lastSuspendedAt', 'lastReinstatedAt', 'lastSuspensionReason', 'lastReinstatementReason',
+        'suspensionHistory', 'createdAt', 'updatedAt'
       ])
       && data.username is string && data.username.size() > 0 && data.username.size() <= 60
       && data.passwordHash is string && data.passwordHash.size() <= 128
@@ -39,24 +50,49 @@ service cloud.firestore {
       && data.lastName is string && data.lastName.size() > 0 && data.lastName.size() <= 100
       && data.firstNames is string && data.firstNames.size() > 0 && data.firstNames.size() <= 150
       && data.phone is string && data.phone.size() <= 30
-      && isOptString(data, 'location', 150)
-      && (data.role in ['Responsable', "Chef d'équipe", 'Accompagnateur'])
-      && (data.subRole in ['Responsable principal', 'Responsable adjoint', "Chef d'équipe", 'Accompagnateur'])
+      && (!('gender' in data) || (data.gender in ['Masculin', 'Féminin']))
+      && isOptString(data, 'birthDateShort', 50)
+      && isOptString(data, 'commune', 100)
+      && isOptString(data, 'quartier', 100)
+      && isOptString(data, 'gps', 120)
+      && isOptString(data, 'location', 200)
+      && (data.role in ['Responsable', "Chef d'équipe", 'Accompagnateur', 'Invité'])
+      && (data.subRole in ['Responsable principal', 'Responsable adjoint', "Chef d'équipe", 'Accompagnateur', 'Invité'])
       && isOptString(data, 'teamId', 128)
       && isOptString(data, 'teamName', 100)
       && (data.status in ['active', 'suspended'])
+      && isOptBool(data, 'suspendedWithTeam')
+      && isOptNumber(data, 'suspensionCount')
+      && isOptNumber(data, 'reinstatementCount')
+      && isOptString(data, 'lastSuspendedAt', 60)
+      && isOptString(data, 'lastReinstatedAt', 60)
+      && isOptString(data, 'lastSuspensionReason', 500)
+      && isOptString(data, 'lastReinstatementReason', 500)
+      && isOptBoundedList(data, 'suspensionHistory', 100)
       && data.createdAt is string && data.createdAt.size() <= 50
       && data.updatedAt is string && data.updatedAt.size() <= 50;
     }
 
     function isValidTeam(data) {
       return data.keys().hasAll(['name', 'leaderId', 'leaderName', 'status', 'createdAt', 'updatedAt'])
-      && data.keys().hasOnly(['id', 'name', 'leaderId', 'leaderName', 'leaderPhone', 'status', 'createdAt', 'updatedAt'])
+      && data.keys().hasOnly([
+        'id', 'name', 'leaderId', 'leaderName', 'leaderPhone', 'status',
+        'suspensionCount', 'reinstatementCount', 'lastSuspendedAt', 'lastReinstatedAt',
+        'lastSuspensionReason', 'lastReinstatementReason', 'suspensionHistory',
+        'createdAt', 'updatedAt'
+      ])
       && data.name is string && data.name.size() > 0 && data.name.size() <= 100
       && data.leaderId is string && data.leaderId.size() > 0 && data.leaderId.size() <= 128
       && data.leaderName is string && data.leaderName.size() > 0 && data.leaderName.size() <= 200
       && isOptString(data, 'leaderPhone', 30)
       && (data.status in ['active', 'suspended'])
+      && isOptNumber(data, 'suspensionCount')
+      && isOptNumber(data, 'reinstatementCount')
+      && isOptString(data, 'lastSuspendedAt', 60)
+      && isOptString(data, 'lastReinstatedAt', 60)
+      && isOptString(data, 'lastSuspensionReason', 500)
+      && isOptString(data, 'lastReinstatementReason', 500)
+      && isOptBoundedList(data, 'suspensionHistory', 100)
       && data.createdAt is string && data.createdAt.size() <= 50
       && data.updatedAt is string && data.updatedAt.size() <= 50;
     }
@@ -64,15 +100,17 @@ service cloud.firestore {
     function isValidNewSoul(data) {
       return data.keys().hasAll([
         'accueilMode', 'welcomeContextType', 'receptionDate', 'lastName', 'firstNames',
-        'phoneNumber', 'normalizedPhone', 'commune', 'quartier', 'secteur',
+        'phoneNumber', 'normalizedPhone', 'commune', 'quartier',
         'isChristian', 'consentToContact', 'consentToContactDateLong', 'consentToRecord',
         'recordedByName', 'followUpState', 'createdAt', 'updatedAt'
       ])
       && data.keys().hasOnly([
         'id', 'accueilMode', 'welcomeContextType', 'welcomeMeetingDay', 'receptionDate',
-        'gender', 'lastName', 'firstNames', 'phoneNumber', 'normalizedPhone',
+        'gender', 'birthDateShort', 'ageBracket', 'lastName', 'firstNames',
+        'phoneReachable', 'phoneOwnerType', 'thirdPartyRelation', 'phoneNumber', 'normalizedPhone',
+        'secondaryPhoneOwnerType', 'secondaryThirdPartyRelation', 'secondaryPhoneNumber',
         'commune', 'quartier', 'secteur', 'addressLandmark', 'gps', 'stayDuration',
-        'canReceiveVisit', 'visitDay', 'visitTime', 'visitRefusalReason',
+        'canReceiveVisit', 'availability', 'visitDay', 'visitTime', 'visitRefusalReason',
         'arrivalContext', 'arrivalSubContext', 'arrivalReferrerName',
         'isChristian', 'isAssemblyMember', 'isBaptized', 'isActiveInDepartment',
         'consentToContact', 'consentToContactDateLong', 'consentToRecord',
@@ -85,20 +123,29 @@ service cloud.firestore {
       && (data.welcomeContextType in ['Culte', 'Réunion du soir', "Campagne d'évangélisation", "Semaine d'accentuation"])
       && isOptString(data, 'welcomeMeetingDay', 30)
       && data.receptionDate is string && data.receptionDate.size() > 0 && data.receptionDate.size() <= 40
-      && (!('gender' in data) || (data.gender in ['HOMME', 'FEMME', 'JEUNE', 'ENFANT']))
+      && (!('gender' in data) || (data.gender in ['Masculin', 'Féminin', 'HOMME', 'FEMME', 'JEUNE', 'ENFANT']))
+      && isOptString(data, 'birthDateShort', 50)
+      && isOptString(data, 'ageBracket', 60)
       && data.lastName is string && data.lastName.size() > 0 && data.lastName.size() <= 100
       && data.firstNames is string && data.firstNames.size() > 0 && data.firstNames.size() <= 150
+      && isOptBool(data, 'phoneReachable')
+      && (!('phoneOwnerType' in data) || (data.phoneOwnerType in ['Personnel', 'Tiers']))
+      && (!('thirdPartyRelation' in data) || (data.thirdPartyRelation in ['Famille', 'Amis', 'Connaissances']))
       && data.phoneNumber is string && data.phoneNumber.size() > 0 && data.phoneNumber.size() <= 30
       && data.normalizedPhone is string && data.normalizedPhone.size() > 0 && data.normalizedPhone.size() <= 30
+      && (!('secondaryPhoneOwnerType' in data) || (data.secondaryPhoneOwnerType in ['Personnel', 'Tiers']))
+      && (!('secondaryThirdPartyRelation' in data) || (data.secondaryThirdPartyRelation in ['Famille', 'Amis', 'Connaissances']))
+      && isOptString(data, 'secondaryPhoneNumber', 30)
       && data.commune is string && data.commune.size() > 0 && data.commune.size() <= 100
       && data.quartier is string && data.quartier.size() > 0 && data.quartier.size() <= 100
-      && data.secteur is string && data.secteur.size() > 0 && data.secteur.size() <= 100
+      && isOptString(data, 'secteur', 100)
       && isOptString(data, 'addressLandmark', 300)
       && isOptString(data, 'gps', 120)
       && isOptString(data, 'stayDuration', 30)
       && isOptBool(data, 'canReceiveVisit')
-      && isOptString(data, 'visitDay', 50)
-      && isOptString(data, 'visitTime', 50)
+      && (!('availability' in data) || data.availability is map)
+      && isOptString(data, 'visitDay', 150)
+      && isOptString(data, 'visitTime', 150)
       && isOptString(data, 'visitRefusalReason', 300)
       && isOptString(data, 'arrivalContext', 50)
       && isOptString(data, 'arrivalSubContext', 80)
@@ -139,7 +186,8 @@ service cloud.firestore {
       && data.keys().hasOnly([
         'id', 'soulId', 'soulName', 'teamId', 'teamName', 'accompagnateurId', 'accompagnateurName',
         'year', 'month', 'contactFrequency', 'plefP', 'plefL', 'plefE', 'plefF',
-        'rex', 'rexDateShort', 'report', 'reportUpdatedAt', 'createdAt', 'updatedAt'
+        'rex', 'rexDateShort', 'rexStatus', 'rexValidatedById', 'rexValidatedByName', 'rexValidatedAtShort',
+        'report', 'reportUpdatedAt', 'createdAt', 'updatedAt'
       ])
       && data.soulId is string && data.soulId.size() > 0 && data.soulId.size() <= 128
       && data.soulName is string && data.soulName.size() > 0 && data.soulName.size() <= 200
@@ -156,8 +204,32 @@ service cloud.firestore {
       && data.plefF is number && data.plefF >= 0 && data.plefF <= 5
       && isOptString(data, 'rex', 1500)
       && isOptString(data, 'rexDateShort', 50)
+      && (!('rexStatus' in data) || (data.rexStatus in ['pending', 'approved', 'rejected']))
+      && isOptString(data, 'rexValidatedById', 128)
+      && isOptString(data, 'rexValidatedByName', 200)
+      && isOptString(data, 'rexValidatedAtShort', 50)
       && isOptString(data, 'report', 2500)
       && isOptString(data, 'reportUpdatedAt', 50)
+      && data.createdAt is string && data.createdAt.size() <= 50
+      && data.updatedAt is string && data.updatedAt.size() <= 50;
+    }
+
+    function isValidAlert(data) {
+      return data.keys().hasAll([
+        'soulId', 'soulName', 'hostId', 'hostName', 'title', 'dueDateIso', 'dueTime', 'isDone', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'soulId', 'soulName', 'hostId', 'hostName', 'teamId', 'title', 'dueDateIso', 'dueTime', 'isDone', 'createdAt', 'updatedAt'
+      ])
+      && data.soulId is string && data.soulId.size() > 0 && data.soulId.size() <= 128
+      && data.soulName is string && data.soulName.size() > 0 && data.soulName.size() <= 200
+      && data.hostId is string && data.hostId.size() > 0 && data.hostId.size() <= 128
+      && data.hostName is string && data.hostName.size() > 0 && data.hostName.size() <= 200
+      && isOptString(data, 'teamId', 128)
+      && data.title is string && data.title.size() > 0 && data.title.size() <= 250
+      && data.dueDateIso is string && data.dueDateIso.size() > 0 && data.dueDateIso.size() <= 20
+      && data.dueTime is string && data.dueTime.size() > 0 && data.dueTime.size() <= 20
+      && data.isDone is bool
       && data.createdAt is string && data.createdAt.size() <= 50
       && data.updatedAt is string && data.updatedAt.size() <= 50;
     }
@@ -184,6 +256,12 @@ service cloud.firestore {
       allow get, list: if true;
       allow create, update: if isValidId(followUpId) && isValidFollowUp(incoming());
       allow delete: if isValidId(followUpId);
+    }
+
+    match /alerts/{alertId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(alertId) && isValidAlert(incoming());
+      allow delete: if isValidId(alertId);
     }
 
     // Health check document

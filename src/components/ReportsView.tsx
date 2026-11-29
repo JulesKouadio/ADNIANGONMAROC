@@ -1,27 +1,41 @@
 import React, { useMemo, useState } from 'react';
 import { Download, Printer } from 'lucide-react';
 import { useChurch } from '../context/ChurchContext';
-import { MONTHS_FR, getGrowthEvaluationSummary } from '../data/churchConstants';
+import {
+  MONTHS_FR,
+  frequencyToMonthlyScore,
+  getGrowthEvaluationSummary,
+} from '../data/churchConstants';
 import { formatDateFr, formatShortDateFr, isMonthlyReportLate } from '../utils/date';
 
 export const ReportsView: React.FC = () => {
   const { currentHost, followUps, teams } = useChurch();
 
   const isResponsable = currentHost?.role === 'Responsable';
+  const isChefEquipe = currentHost?.role === "Chef d'équipe";
+  const isInvite = currentHost?.role === 'Invité';
 
   const [filterYear, setFilterYear] = useState<string>('ALL');
   const [filterMonth, setFilterMonth] = useState<string>('ALL');
   const [filterTeam, setFilterTeam] = useState<string>('ALL');
   const [filterLate, setFilterLate] = useState<string>('ALL');
 
-  // Role scoping: Responsables see everything; others see ONLY their team's reports
+  // Visibilité verticale & invisibilité horizontale :
+  // - Responsable : tout
+  // - Chef d'équipe : son équipe uniquement
+  // - Accompagnateur : ses propres rapports uniquement
   const scopedFollowUps = useMemo(() => {
+    if (!currentHost || isInvite) return [];
     if (isResponsable) return followUps;
-    if (!currentHost?.teamId) {
-      return followUps.filter((f) => f.accompagnateurId === currentHost?.id);
+    if (isChefEquipe) {
+      return followUps.filter(
+        (f) =>
+          (Boolean(currentHost.teamId) && f.teamId === currentHost.teamId) ||
+          f.accompagnateurId === currentHost.id
+      );
     }
-    return followUps.filter((f) => f.teamId === currentHost.teamId);
-  }, [followUps, isResponsable, currentHost]);
+    return followUps.filter((f) => f.accompagnateurId === currentHost.id);
+  }, [followUps, currentHost, isInvite, isResponsable, isChefEquipe]);
 
   const years = useMemo(() => {
     const set = new Set<number>(scopedFollowUps.map((f) => f.year));
@@ -42,6 +56,90 @@ export const ReportsView: React.FC = () => {
       return matchYear && matchMonth && matchTeam && matchLate;
     });
   }, [scopedFollowUps, filterYear, filterMonth, filterTeam, filterLate]);
+
+  // Synthèse globale par Accompagnateur
+  const synthesisByAccompagnateur = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        id: string;
+        name: string;
+        teamName: string;
+        totalEntries: number;
+        completedReports: number;
+        onTime: number;
+        late: number;
+        plefSum: number;
+        freqSum: number;
+      }
+    >();
+
+    for (const r of filteredReports) {
+      const key = r.accompagnateurId || r.accompagnateurName;
+      const late = isMonthlyReportLate(r.year, r.month, r.report, r.reportUpdatedAt);
+      const hasRep = Boolean(r.report && r.report.trim().length > 0);
+      const existing = map.get(key) || {
+        id: key,
+        name: r.accompagnateurName,
+        teamName: r.teamName || '-',
+        totalEntries: 0,
+        completedReports: 0,
+        onTime: 0,
+        late: 0,
+        plefSum: 0,
+        freqSum: 0,
+      };
+      existing.totalEntries += 1;
+      if (hasRep) existing.completedReports += 1;
+      if (late) existing.late += 1;
+      else existing.onTime += 1;
+      existing.plefSum += r.plefP + r.plefL + r.plefE + r.plefF;
+      existing.freqSum += frequencyToMonthlyScore(r.contactFrequency);
+      map.set(key, existing);
+    }
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [filteredReports]);
+
+  // Synthèse globale par Équipe (Responsable)
+  const synthesisByTeam = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        id: string;
+        name: string;
+        totalEntries: number;
+        completedReports: number;
+        onTime: number;
+        late: number;
+        plefSum: number;
+        freqSum: number;
+      }
+    >();
+
+    for (const r of filteredReports) {
+      const key = r.teamId || 'unassigned';
+      const late = isMonthlyReportLate(r.year, r.month, r.report, r.reportUpdatedAt);
+      const hasRep = Boolean(r.report && r.report.trim().length > 0);
+      const existing = map.get(key) || {
+        id: key,
+        name: r.teamName || 'Sans équipe',
+        totalEntries: 0,
+        completedReports: 0,
+        onTime: 0,
+        late: 0,
+        plefSum: 0,
+        freqSum: 0,
+      };
+      existing.totalEntries += 1;
+      if (hasRep) existing.completedReports += 1;
+      if (late) existing.late += 1;
+      else existing.onTime += 1;
+      existing.plefSum += r.plefP + r.plefL + r.plefE + r.plefF;
+      existing.freqSum += frequencyToMonthlyScore(r.contactFrequency);
+      map.set(key, existing);
+    }
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [filteredReports]);
 
   const exportReportsCsv = () => {
     if (filteredReports.length === 0) return;
@@ -93,6 +191,16 @@ export const ReportsView: React.FC = () => {
     URL.revokeObjectURL(url);
   };
 
+  if (isInvite) {
+    return (
+      <div className="max-w-3xl mx-auto py-10 px-4">
+        <div className="bg-white rounded-[5px] border border-slate-300 p-6 text-center text-xs text-slate-700">
+          L'accès aux rapports d'accompagnement n'est pas autorisé pour le profil « Invité ».
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="max-w-[98%] mx-auto py-6 px-2 sm:px-4 space-y-5">
       {/* Print Header */}
@@ -109,12 +217,14 @@ export const ReportsView: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 print:hidden">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
-            Rapports Mensuels & Suivi des Délais
+            Rapports Mensuels, Synthèse & Suivi des Délais
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
             {isResponsable
-              ? 'Consultation et extraction complète des rapports de toutes les équipes.'
-              : `Consultation limitée aux rapports de votre équipe (${currentHost?.teamName || 'Personnel'}).`}{' '}
+              ? 'Consultation et synthèse complète des rapports de toutes les équipes.'
+              : isChefEquipe
+              ? `Consultation et synthèse de votre équipe (${currentHost?.teamName || 'Équipe'}).`
+              : 'Vos rapports mensuels personnels (invisibilité horizontale entre accompagnateurs).'}{' '}
             Délai réglementaire : 7 jours après la fin du mois.
           </p>
         </div>
@@ -186,7 +296,9 @@ export const ReportsView: React.FC = () => {
           </select>
         ) : (
           <div className="px-3 py-1.5 bg-slate-100 border border-slate-200 rounded-[5px] font-semibold text-slate-600">
-            Équipe : {currentHost?.teamName || 'Affectation personnelle'}
+            {isChefEquipe
+              ? `Équipe : ${currentHost?.teamName || '-'}`
+              : `Personnel : ${currentHost?.firstNames} ${currentHost?.lastName}`}
           </div>
         )}
 
@@ -201,7 +313,98 @@ export const ReportsView: React.FC = () => {
         </select>
       </div>
 
-      {/* Table */}
+      {/* Synthèse globale par Équipe (Responsable) et par Accompagnateur */}
+      {filteredReports.length > 0 && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {isResponsable && (
+            <div className="bg-white rounded-[5px] border border-slate-300 p-4 shadow-2xs space-y-2.5">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-indigo-950 border-b border-slate-200 pb-1.5">
+                Synthèse Globale par Équipe
+              </h2>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead className="bg-slate-100 text-slate-700 text-[11px] uppercase border-b border-slate-200">
+                    <tr>
+                      <th className="py-1.5 px-2">Équipe</th>
+                      <th className="py-1.5 px-2 text-center">Suivis</th>
+                      <th className="py-1.5 px-2 text-center">Rédigés</th>
+                      <th className="py-1.5 px-2 text-center">À temps / Retard</th>
+                      <th className="py-1.5 px-2 text-center">PLEF moy.</th>
+                      <th className="py-1.5 px-2 text-center">Contacts/m</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {synthesisByTeam.map((t) => (
+                      <tr key={t.id}>
+                        <td className="py-1.5 px-2 font-bold text-slate-900">{t.name}</td>
+                        <td className="py-1.5 px-2 text-center font-mono">{t.totalEntries}</td>
+                        <td className="py-1.5 px-2 text-center font-mono">{t.completedReports}</td>
+                        <td className="py-1.5 px-2 text-center font-mono">
+                          <span className="text-emerald-700">{t.onTime}</span> /{' '}
+                          <span className="text-rose-700">{t.late}</span>
+                        </td>
+                        <td className="py-1.5 px-2 text-center font-mono font-bold text-indigo-950">
+                          {(t.plefSum / t.totalEntries).toFixed(1)}/20
+                        </td>
+                        <td className="py-1.5 px-2 text-center font-mono">
+                          {(t.freqSum / t.totalEntries).toFixed(1)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          <div
+            className={`bg-white rounded-[5px] border border-slate-300 p-4 shadow-2xs space-y-2.5 ${
+              !isResponsable ? 'lg:col-span-2' : ''
+            }`}
+          >
+            <h2 className="text-xs font-bold uppercase tracking-wider text-indigo-950 border-b border-slate-200 pb-1.5">
+              Synthèse Globale par Accompagnateur
+            </h2>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead className="bg-slate-100 text-slate-700 text-[11px] uppercase border-b border-slate-200">
+                  <tr>
+                    <th className="py-1.5 px-2">Accompagnateur</th>
+                    <th className="py-1.5 px-2">Équipe</th>
+                    <th className="py-1.5 px-2 text-center">Suivis</th>
+                    <th className="py-1.5 px-2 text-center">Rédigés</th>
+                    <th className="py-1.5 px-2 text-center">À temps / Retard</th>
+                    <th className="py-1.5 px-2 text-center">PLEF moy.</th>
+                    <th className="py-1.5 px-2 text-center">Contacts/m</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {synthesisByAccompagnateur.map((a) => (
+                    <tr key={a.id}>
+                      <td className="py-1.5 px-2 font-bold text-slate-900">{a.name}</td>
+                      <td className="py-1.5 px-2 text-slate-600">{a.teamName}</td>
+                      <td className="py-1.5 px-2 text-center font-mono">{a.totalEntries}</td>
+                      <td className="py-1.5 px-2 text-center font-mono">{a.completedReports}</td>
+                      <td className="py-1.5 px-2 text-center font-mono">
+                        <span className="text-emerald-700">{a.onTime}</span> /{' '}
+                        <span className="text-rose-700">{a.late}</span>
+                      </td>
+                      <td className="py-1.5 px-2 text-center font-mono font-bold text-indigo-950">
+                        {(a.plefSum / a.totalEntries).toFixed(1)}/20
+                      </td>
+                      <td className="py-1.5 px-2 text-center font-mono">
+                        {(a.freqSum / a.totalEntries).toFixed(1)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Table détaillée ligne par ligne */}
       <div className="bg-white rounded-[5px] border border-slate-300 shadow-2xs overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">

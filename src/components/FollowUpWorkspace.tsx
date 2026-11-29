@@ -5,6 +5,11 @@ import {
   CheckCircle2,
   Trash2,
   Calendar,
+  Bell,
+  AlarmClock,
+  Plus,
+  AlertTriangle,
+  History,
 } from 'lucide-react';
 import { useChurch } from '../context/ChurchContext';
 import {
@@ -28,11 +33,14 @@ import {
   PLEF_SCORE_LABELS,
 } from '../data/churchConstants';
 import {
+  formatDateFr,
   formatLongDateFr,
   formatShortDateFr,
   isMonthlyReportLate,
+  standardizeTimeFr,
   toIsoDateInput,
 } from '../utils/date';
+import { computeAutomatedAlerts, isSoulVisibleForHostFollowUp } from '../utils/alerts';
 
 interface FollowUpWorkspaceProps {
   initialSoulId?: string | null;
@@ -45,22 +53,30 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
     teams,
     hosts,
     followUps,
+    alerts,
     upsertMonthlyFollowUp,
     deleteMonthlyFollowUp,
     updateSoulDiscipleship,
+    createCustomAlert,
+    toggleCustomAlertDone,
+    deleteCustomAlert,
   } = useChurch();
 
   const [subTab, setSubTab] = useState<'dashboard' | 'synthesis'>('dashboard');
 
   const isResponsable = currentHost?.role === 'Responsable';
   const isChefEquipe = currentHost?.role === "Chef d'équipe";
+  const isInvite = currentHost?.role === 'Invité';
 
-  // Filter for Responsable / Chef d'équipe to browse dashboards of their team/accompagnateurs
+  // Filter for Responsable / Chef d'équipe to browse dashboards of their vertical scope
   const [filterSupervisorId, setFilterSupervisorId] = useState<string>('ALL');
 
-  // Souls accessible for follow-up (must be followUpState === 'ouvert')
+  // Souls accessible for follow-up (vertical visibility / horizontal invisibility)
   const openSouls = useMemo(() => {
-    const allOpen = souls.filter((s) => s.followUpState === 'ouvert');
+    if (!currentHost || isInvite) return [];
+    const allOpen = souls.filter(
+      (s) => s.followUpState === 'ouvert' && isSoulVisibleForHostFollowUp(s, currentHost)
+    );
     if (isResponsable) {
       if (filterSupervisorId === 'ALL') return allOpen;
       return allOpen.filter(
@@ -69,20 +85,12 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
           s.assignedTeamId === filterSupervisorId
       );
     }
-    if (isChefEquipe && currentHost) {
-      const teamSouls = allOpen.filter(
-        (s) =>
-          (currentHost.teamId && s.assignedTeamId === currentHost.teamId) ||
-          s.assignedAccompagnateurId === currentHost.id
-      );
-      if (filterSupervisorId === 'ALL') return teamSouls;
-      return teamSouls.filter((s) => s.assignedAccompagnateurId === filterSupervisorId);
+    if (isChefEquipe) {
+      if (filterSupervisorId === 'ALL') return allOpen;
+      return allOpen.filter((s) => s.assignedAccompagnateurId === filterSupervisorId);
     }
-    if (currentHost) {
-      return allOpen.filter((s) => s.assignedAccompagnateurId === currentHost.id);
-    }
-    return [];
-  }, [souls, isResponsable, isChefEquipe, currentHost, filterSupervisorId]);
+    return allOpen;
+  }, [souls, currentHost, isInvite, isResponsable, isChefEquipe, filterSupervisorId]);
 
   const [selectedSoulId, setSelectedSoulId] = useState<string>(initialSoulId || '');
 
@@ -90,14 +98,16 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
     if (initialSoulId && openSouls.some((s) => s.id === initialSoulId)) {
       setSelectedSoulId(initialSoulId);
       setSubTab('dashboard');
-    } else if ((!selectedSoulId || !openSouls.some((s) => s.id === selectedSoulId)) && openSouls.length > 0) {
+    } else if (
+      (!selectedSoulId || !openSouls.some((s) => s.id === selectedSoulId)) &&
+      openSouls.length > 0
+    ) {
       setSelectedSoulId(openSouls[0].id);
     }
   }, [initialSoulId, openSouls, selectedSoulId]);
 
   const selectedSoul: NewSoul | undefined = openSouls.find((s) => s.id === selectedSoulId);
 
-  // Follow-ups for selected soul sorted chronologically ascending for charts, descending for table
   const soulFollowUpsAsc = useMemo(() => {
     if (!selectedSoul) return [];
     return followUps
@@ -109,6 +119,25 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
     () => [...soulFollowUpsAsc].reverse(),
     [soulFollowUpsAsc]
   );
+
+  // Automated & Custom Alerts for selectedSoul
+  const soulAutoAlerts = useMemo(() => {
+    if (!selectedSoul || !currentHost) return [];
+    return computeAutomatedAlerts([selectedSoul], followUps, currentHost);
+  }, [selectedSoul, followUps, currentHost]);
+
+  const soulCustomAlerts = useMemo(() => {
+    if (!selectedSoul) return [];
+    return alerts.filter((a) => a.soulId === selectedSoul.id);
+  }, [alerts, selectedSoul]);
+
+  // New Custom Alarm form state
+  const [showAlarmForm, setShowAlarmForm] = useState(false);
+  const [alarmTitle, setAlarmTitle] = useState('');
+  const [alarmDateIso, setAlarmDateIso] = useState(new Date().toISOString().split('T')[0]);
+  const [alarmTime, setAlarmTime] = useState('18:00');
+  const [alarmSaving, setAlarmSaving] = useState(false);
+  const [alarmMsg, setAlarmMsg] = useState<string | null>(null);
 
   // Monthly follow-up entry form state
   const now = new Date();
@@ -123,8 +152,8 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
   const [report, setReport] = useState<string>('');
   const [savingRow, setSavingRow] = useState(false);
   const [rowMessage, setRowMessage] = useState<string | null>(null);
+  const [rowError, setRowError] = useState<string | null>(null);
 
-  // Load existing month row when soul/year/month changes
   useEffect(() => {
     if (!selectedSoul) return;
     const existing = soulFollowUpsAsc.find(
@@ -153,6 +182,8 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
   const [discStatus, setDiscStatus] = useState<DiscipleshipStatus>('En attente');
   const [firstContactDateLong, setFirstContactDateLong] = useState<string>('');
   const [discQuality, setDiscQuality] = useState<DiscipleshipQuality>('Nouveau');
+  const [qualityDateIso, setQualityDateIso] = useState<string>(toIsoDateInput());
+  const [qualityReason, setQualityReason] = useState<string>('');
   const [basicCourse, setBasicCourse] = useState<CourseProgress>('Non');
   const [catechism, setCatechism] = useState<CourseProgress>('Non');
   const [discBaptized, setDiscBaptized] = useState<boolean>(false);
@@ -164,6 +195,7 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
   const [departmentDateIso, setDepartmentDateIso] = useState<string>(toIsoDateInput());
   const [savingDisc, setSavingDisc] = useState(false);
   const [discMessage, setDiscMessage] = useState<string | null>(null);
+  const [discError, setDiscError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!selectedSoul) return;
@@ -171,6 +203,8 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
     setDiscStatus(d?.status || 'En attente');
     setFirstContactDateLong(d?.firstContactDateLong || '');
     setDiscQuality(d?.quality || 'Nouveau');
+    setQualityDateIso(toIsoDateInput(d?.qualityDateShort));
+    setQualityReason('');
     setBasicCourse(d?.basicCourse || 'Non');
     setCatechism(d?.catechism || 'Non');
     setDiscBaptized(Boolean(d?.isBaptized));
@@ -181,13 +215,18 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
     setDepartment(d?.department || '');
     setDepartmentDateIso(toIsoDateInput(d?.departmentDateShort));
     setDiscMessage(null);
+    setDiscError(null);
   }, [selectedSoul]);
+
+  const savedQuality = selectedSoul?.discipolat?.quality || 'Nouveau';
+  const qualityChanged = discQuality !== savedQuality;
 
   const handleSaveMonthlyEntry = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedSoul || !currentHost) return;
     setSavingRow(true);
     setRowMessage(null);
+    setRowError(null);
     try {
       await upsertMonthlyFollowUp({
         soulId: selectedSoul.id,
@@ -208,9 +247,15 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
         rex,
         report,
       });
-      setRowMessage('Ligne mensuelle enregistrée dans Firebase.');
+      setRowMessage(
+        rex.trim()
+          ? isResponsable || isChefEquipe
+            ? 'Ligne mensuelle et REX publiés dans Firebase.'
+            : 'Ligne mensuelle enregistrée (REX soumis pour validation).'
+          : 'Ligne mensuelle enregistrée dans Firebase.'
+      );
     } catch (err) {
-      setRowMessage(err instanceof Error ? err.message : 'Erreur de sauvegarde.');
+      setRowError(err instanceof Error ? err.message : 'Erreur de sauvegarde.');
     } finally {
       setSavingRow(false);
     }
@@ -221,6 +266,10 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
     if (!selectedSoul) return;
     setSavingDisc(true);
     setDiscMessage(null);
+    setDiscError(null);
+
+    const effectiveRenewal =
+      discBaptized && baptismValidity === 'Invalide' ? hasRenewal : undefined;
 
     const nextInfo: DiscipleshipInfo = {
       status: discStatus,
@@ -229,43 +278,86 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
           ? firstContactDateLong || formatLongDateFr(new Date())
           : '',
       quality: discQuality,
+      qualityDateShort: qualityChanged
+        ? formatShortDateFr(qualityDateIso)
+        : selectedSoul.discipolat?.qualityDateShort,
+      qualityReason: qualityChanged
+        ? qualityReason.trim()
+        : selectedSoul.discipolat?.qualityReason,
       basicCourse,
       catechism,
       isBaptized: discBaptized,
       baptismValidity: discBaptized ? baptismValidity : undefined,
       baptismDateShort: discBaptized ? formatShortDateFr(baptismDateIso) : undefined,
-      hasRenewal: discBaptized ? hasRenewal : undefined,
+      hasRenewal: effectiveRenewal,
       renewalDateShort:
-        discBaptized && hasRenewal ? formatShortDateFr(renewalDateIso) : undefined,
+        discBaptized && baptismValidity === 'Invalide' && hasRenewal
+          ? formatShortDateFr(renewalDateIso)
+          : undefined,
       department: department || undefined,
       departmentDateShort: department ? formatShortDateFr(departmentDateIso) : undefined,
     };
 
     try {
       await updateSoulDiscipleship(selectedSoul.id, nextInfo);
+      setQualityReason('');
       setDiscMessage('Parcours de Discipolat sauvegardé.');
     } catch (err) {
-      setDiscMessage(err instanceof Error ? err.message : 'Erreur lors de la mise à jour.');
+      setDiscError(err instanceof Error ? err.message : 'Erreur lors de la mise à jour.');
     } finally {
       setSavingDisc(false);
     }
   };
 
+  const handleCreateCustomAlarm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedSoul) return;
+    setAlarmSaving(true);
+    setAlarmMsg(null);
+    try {
+      await createCustomAlert({
+        soulId: selectedSoul.id,
+        soulName: `${selectedSoul.firstNames} ${selectedSoul.lastName}`,
+        teamId: selectedSoul.assignedTeamId || currentHost?.teamId || '',
+        title: alarmTitle,
+        dueDateIso: alarmDateIso,
+        dueTime: standardizeTimeFr(alarmTime),
+      });
+      setAlarmTitle('');
+      setShowAlarmForm(false);
+      setAlarmMsg('Alarme libre créée avec succès.');
+    } catch (err) {
+      setAlarmMsg(err instanceof Error ? err.message : "Impossible de créer l'alerte.");
+    } finally {
+      setAlarmSaving(false);
+    }
+  };
+
   const growthEval = getGrowthEvaluationSummary(plefP, plefL, plefE, plefF);
 
-  // Team hosts for Chef d'équipe filter
   const teamHosts = useMemo(() => {
     if (!currentHost?.teamId) return [];
-    return hosts.filter((h) => h.teamId === currentHost.teamId && h.status === 'active');
+    return hosts.filter(
+      (h) => h.teamId === currentHost.teamId && h.status === 'active' && h.role !== 'Invité'
+    );
   }, [hosts, currentHost]);
 
-  // Helper to get last 3 months followUps for a soul in Synthesis
   const getLastThreeEntries = (soulId: string): MonthlyFollowUp[] => {
     return followUps
       .filter((f) => f.soulId === soulId)
       .sort((a, b) => (b.year !== a.year ? b.year - a.year : b.month - a.month))
       .slice(0, 3);
   };
+
+  if (isInvite) {
+    return (
+      <div className="max-w-3xl mx-auto py-10 px-4">
+        <div className="bg-white rounded-[5px] border border-slate-300 p-6 text-center text-xs text-slate-700">
+          L'accès aux tableaux de bord d'accompagnement n'est pas autorisé pour le profil « Invité ».
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-[98%] mx-auto py-5 px-2 sm:px-4 space-y-5">
@@ -276,7 +368,7 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
             Tableaux de Bord de Suivi, Discipolat & Synthèse
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Suivez la croissance spirituelle (PLEF), le discipolat et visualisez l'évolution mensuelle.
+            Suivez la croissance spirituelle (PLEF), les alertes de relance, le discipolat et l'évolution mensuelle.
           </p>
         </div>
 
@@ -300,13 +392,14 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
                 </optgroup>
               )}
               <optgroup label="Par Accompagnateur">
-                {(isResponsable ? hosts.filter((h) => h.status === 'active') : teamHosts).map(
-                  (h) => (
-                    <option key={h.id} value={h.id}>
-                      {h.firstNames} {h.lastName} ({h.role})
-                    </option>
-                  )
-                )}
+                {(isResponsable
+                  ? hosts.filter((h) => h.status === 'active' && h.role !== 'Invité')
+                  : teamHosts
+                ).map((h) => (
+                  <option key={h.id} value={h.id}>
+                    {h.firstNames} {h.lastName} ({h.role})
+                  </option>
+                ))}
               </optgroup>
             </select>
           )}
@@ -368,7 +461,8 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
             {selectedSoul && (
               <div className="text-xs text-slate-600 space-y-0.5 text-left sm:text-right">
                 <div>
-                  Équipe : <strong className="text-slate-900">{selectedSoul.assignedTeamName || '-'}</strong>
+                  Équipe :{' '}
+                  <strong className="text-slate-900">{selectedSoul.assignedTeamName || '-'}</strong>
                 </div>
                 <div>
                   Accompagnateur :{' '}
@@ -382,6 +476,154 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
 
           {selectedSoul && (
             <>
+              {/* Alertes de Relance & Alarmes libres pour cette âme */}
+              <div className="bg-white rounded-[5px] border border-slate-200 p-4 shadow-2xs space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center space-x-2 text-xs font-bold uppercase text-indigo-950">
+                    <Bell className="w-4 h-4" />
+                    <span>
+                      Alertes de Relance & Alarmes Libres (
+                      {soulAutoAlerts.length + soulCustomAlerts.filter((a) => !a.isDone).length})
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAlarmForm((v) => !v);
+                      setAlarmMsg(null);
+                    }}
+                    className="inline-flex items-center space-x-1 px-2.5 py-1 bg-indigo-900 hover:bg-indigo-800 text-white rounded-[5px] text-xs font-bold"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Créer une Alerte libre</span>
+                  </button>
+                </div>
+
+                {alarmMsg && (
+                  <div className="p-2 bg-emerald-50 border border-emerald-200 rounded-[5px] text-xs font-semibold text-emerald-900">
+                    {alarmMsg}
+                  </div>
+                )}
+
+                {showAlarmForm && (
+                  <form
+                    onSubmit={handleCreateCustomAlarm}
+                    className="p-3 bg-indigo-50/50 border border-indigo-200 rounded-[5px] grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end text-xs"
+                  >
+                    <div className="sm:col-span-2">
+                      <label className="block font-bold text-slate-700 uppercase mb-1">
+                        Objet de l'alarme / rappel <span className="text-rose-600">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="Ex: Appeler pour prendre des nouvelles avant le culte"
+                        value={alarmTitle}
+                        onChange={(e) => setAlarmTitle(e.target.value)}
+                        className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-[5px]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-slate-700 uppercase mb-1">
+                        Date <span className="text-rose-600">*</span>
+                      </label>
+                      <input
+                        type="date"
+                        required
+                        value={alarmDateIso}
+                        onChange={(e) => setAlarmDateIso(e.target.value)}
+                        className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-[5px]"
+                      />
+                    </div>
+                    <div className="flex items-end space-x-2">
+                      <div className="flex-1">
+                        <label className="block font-bold text-slate-700 uppercase mb-1">
+                          Heure <span className="text-rose-600">*</span>
+                        </label>
+                        <input
+                          type="time"
+                          required
+                          value={alarmTime}
+                          onChange={(e) => setAlarmTime(e.target.value)}
+                          className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-[5px] font-mono"
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={alarmSaving}
+                        className="px-3 py-1.5 bg-indigo-900 text-white rounded-[5px] font-bold shrink-0"
+                      >
+                        {alarmSaving ? '...' : 'Ajouter'}
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {(soulAutoAlerts.length > 0 || soulCustomAlerts.length > 0) && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
+                    {soulAutoAlerts.map((al) => (
+                      <div
+                        key={al.id}
+                        className={`p-2.5 rounded-[5px] border flex items-start space-x-2 ${
+                          al.severity === 'high'
+                            ? 'bg-rose-50 border-rose-200 text-rose-950'
+                            : 'bg-amber-50 border-amber-200 text-amber-950'
+                        }`}
+                      >
+                        <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                        <div>
+                          <div className="font-bold">{al.title}</div>
+                          <div className="text-[11px]">{al.detail}</div>
+                        </div>
+                      </div>
+                    ))}
+
+                    {soulCustomAlerts.map((ca) => (
+                      <div
+                        key={ca.id}
+                        className={`p-2.5 rounded-[5px] border flex items-center justify-between gap-2 ${
+                          ca.isDone
+                            ? 'bg-slate-50 border-slate-200 opacity-70'
+                            : 'bg-indigo-50/60 border-indigo-200'
+                        }`}
+                      >
+                        <div className="flex items-start space-x-2">
+                          <AlarmClock className="w-4 h-4 text-indigo-900 shrink-0 mt-0.5" />
+                          <div>
+                            <div className={`font-bold ${ca.isDone ? 'line-through text-slate-500' : ''}`}>
+                              {ca.title}
+                            </div>
+                            <div className="text-[11px] font-mono text-indigo-900">
+                              {formatDateFr(ca.dueDateIso)} à {ca.dueTime}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex items-center space-x-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => toggleCustomAlertDone(ca.id)}
+                            className={`px-2 py-0.5 rounded-[5px] text-[11px] font-bold ${
+                              ca.isDone
+                                ? 'bg-slate-200 text-slate-700'
+                                : 'bg-emerald-700 text-white'
+                            }`}
+                          >
+                            {ca.isDone ? 'Rouvrir' : 'Fait'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteCustomAlert(ca.id)}
+                            className="p-1 text-slate-400 hover:text-rose-700"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               {/* 1. Formulaire d'ajout / mise à jour mensuelle PLEF + REX + Rapport */}
               <div className="bg-white rounded-[5px] border border-slate-200 p-5 shadow-2xs">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-slate-200 pb-3 mb-4 gap-2">
@@ -397,6 +639,12 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
                     Croissance : {growthEval.total}/20 — {growthEval.stage}
                   </div>
                 </div>
+
+                {rowError && (
+                  <div className="mb-4 p-2.5 bg-rose-50 border border-rose-300 rounded-[5px] text-xs font-semibold text-rose-900">
+                    {rowError}
+                  </div>
+                )}
 
                 {rowMessage && (
                   <div className="mb-4 p-2.5 bg-emerald-50 border border-emerald-300 rounded-[5px] text-xs font-semibold text-emerald-900 flex items-center space-x-2">
@@ -483,7 +731,7 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
                       <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">
-                        REX (Retour d'expérience / Bonne pratique)
+                        REX (Retour d'expérience — soumis à validation avant publication)
                       </label>
                       <textarea
                         rows={2}
@@ -590,10 +838,29 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
                                 {summary.total}/20 ({summary.stage})
                               </td>
                               <td className="py-2 px-3 border-r border-slate-200 max-w-[200px]">
-                                {row.rex || '-'}
+                                {row.rex ? (
+                                  <div>
+                                    <div>{row.rex}</div>
+                                    <div className="text-[10px] font-bold mt-0.5">
+                                      {row.rexStatus === 'approved' ? (
+                                        <span className="text-emerald-700">
+                                          Validé ({row.rexValidatedByName})
+                                        </span>
+                                      ) : row.rexStatus === 'rejected' ? (
+                                        <span className="text-rose-700">Refusé</span>
+                                      ) : (
+                                        <span className="text-amber-700">En attente validation</span>
+                                      )}
+                                    </div>
+                                  </div>
+                                ) : (
+                                  '-'
+                                )}
                               </td>
                               <td className="py-2 px-3 border-r border-slate-200 max-w-[240px]">
-                                {row.report || <span className="italic text-slate-400">Non renseigné</span>}
+                                {row.report || (
+                                  <span className="italic text-slate-400">Non renseigné</span>
+                                )}
                               </td>
                               <td className="py-2 px-3 border-r border-slate-200 text-center font-bold">
                                 <span className={late ? 'text-rose-700' : 'text-emerald-700'}>
@@ -620,13 +887,19 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
               </div>
 
               {/* 2. Module Discipolat */}
-              <div className="bg-white rounded-[5px] border border-slate-200 p-5 shadow-2xs">
-                <h2 className="text-sm font-bold uppercase tracking-wider text-indigo-950 border-b border-slate-200 pb-2.5 mb-4">
+              <div className="bg-white rounded-[5px] border border-slate-200 p-5 shadow-2xs space-y-4">
+                <h2 className="text-sm font-bold uppercase tracking-wider text-indigo-950 border-b border-slate-200 pb-2.5">
                   2. Discipolat (Parcours de Foi)
                 </h2>
 
+                {discError && (
+                  <div className="p-3 bg-rose-50 border border-rose-300 rounded-[5px] text-xs font-semibold text-rose-900">
+                    {discError}
+                  </div>
+                )}
+
                 {discMessage && (
-                  <div className="mb-4 p-2.5 bg-emerald-50 border border-emerald-300 rounded-[5px] text-xs font-semibold text-emerald-900">
+                  <div className="p-2.5 bg-emerald-50 border border-emerald-300 rounded-[5px] text-xs font-semibold text-emerald-900">
                     {discMessage}
                   </div>
                 )}
@@ -660,7 +933,7 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
 
                     <div>
                       <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">
-                        Qualité
+                        Qualité (Actuelle : {savedQuality})
                       </label>
                       <select
                         value={discQuality}
@@ -710,6 +983,46 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
                     </div>
                   </div>
 
+                  {/* Justification & Date courte obligatoires dès que la Qualité change */}
+                  {qualityChanged && (
+                    <div className="p-3.5 bg-indigo-50/70 border border-indigo-200 rounded-[5px] space-y-3 text-xs">
+                      <div className="font-bold text-indigo-950">
+                        Justification requise pour le passage : {savedQuality} → {discQuality}
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">
+                            Date courte ({formatShortDateFr(qualityDateIso)}){' '}
+                            <span className="text-rose-600">*</span>
+                          </label>
+                          <input
+                            type="date"
+                            required
+                            value={qualityDateIso}
+                            onChange={(e) => setQualityDateIso(e.target.value)}
+                            className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-[5px]"
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">
+                            Motif de la modification <span className="text-rose-600">*</span>
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            placeholder="Expliquez la raison ou l'étape franchie..."
+                            value={qualityReason}
+                            onChange={(e) => setQualityReason(e.target.value)}
+                            className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-[5px]"
+                          />
+                        </div>
+                      </div>
+                      <div className="text-[11px] text-slate-600">
+                        Rappel conditions : Catéchumène (Cours de base = Validé & Catéchisme = En cours) · Néophyte (Cours de base & Catéchisme = Validé, et Baptême Valide ou Renouvellement = Oui) · Intégré (Néophyte + Département attribué).
+                      </div>
+                    </div>
+                  )}
+
                   {/* Baptême cascade + Département */}
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-2 border-t border-slate-100">
                     <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-[5px] space-y-3">
@@ -720,7 +1033,10 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
                         <div className="grid grid-cols-2 gap-2 max-w-xs">
                           <button
                             type="button"
-                            onClick={() => setDiscBaptized(false)}
+                            onClick={() => {
+                              setDiscBaptized(false);
+                              setHasRenewal(false);
+                            }}
                             className={`py-1.5 rounded-[5px] border text-xs font-bold ${
                               !discBaptized
                                 ? 'bg-slate-800 border-slate-800 text-white'
@@ -751,9 +1067,13 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
                             </label>
                             <select
                               value={baptismValidity}
-                              onChange={(e) =>
-                                setBaptismValidity(e.target.value as BaptismValidity)
-                              }
+                              onChange={(e) => {
+                                const val = e.target.value as BaptismValidity;
+                                setBaptismValidity(val);
+                                if (val === 'Valide') {
+                                  setHasRenewal(false);
+                                }
+                              }}
                               className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-[5px] text-xs font-semibold"
                             >
                               <option value="Valide">Valide</option>
@@ -773,32 +1093,37 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
                             />
                           </div>
 
-                          <div>
-                            <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">
-                              Renouvellement ?
-                            </label>
-                            <select
-                              value={hasRenewal ? 'Oui' : 'Non'}
-                              onChange={(e) => setHasRenewal(e.target.value === 'Oui')}
-                              className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-[5px] text-xs font-semibold"
-                            >
-                              <option value="Non">Non</option>
-                              <option value="Oui">Oui</option>
-                            </select>
-                          </div>
+                          {/* Renouvellement uniquement si Baptême Invalide */}
+                          {baptismValidity === 'Invalide' && (
+                            <>
+                              <div>
+                                <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">
+                                  Renouvellement ?
+                                </label>
+                                <select
+                                  value={hasRenewal ? 'Oui' : 'Non'}
+                                  onChange={(e) => setHasRenewal(e.target.value === 'Oui')}
+                                  className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-[5px] text-xs font-semibold"
+                                >
+                                  <option value="Non">Non</option>
+                                  <option value="Oui">Oui</option>
+                                </select>
+                              </div>
 
-                          {hasRenewal && (
-                            <div>
-                              <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">
-                                Date renouvellement ({formatShortDateFr(renewalDateIso)})
-                              </label>
-                              <input
-                                type="date"
-                                value={renewalDateIso}
-                                onChange={(e) => setRenewalDateIso(e.target.value)}
-                                className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-[5px] text-xs"
-                              />
-                            </div>
+                              {hasRenewal && (
+                                <div>
+                                  <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">
+                                    Date renouvellement ({formatShortDateFr(renewalDateIso)})
+                                  </label>
+                                  <input
+                                    type="date"
+                                    value={renewalDateIso}
+                                    onChange={(e) => setRenewalDateIso(e.target.value)}
+                                    className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-[5px] text-xs"
+                                  />
+                                </div>
+                              )}
+                            </>
                           )}
                         </div>
                       )}
@@ -853,6 +1178,36 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
                     </button>
                   </div>
                 </form>
+
+                {/* Chronologie du parcours de foi */}
+                {(selectedSoul.discipolat?.qualityHistory || []).length > 0 && (
+                  <div className="pt-4 border-t border-slate-200 space-y-2 text-xs">
+                    <div className="font-bold uppercase text-indigo-950 flex items-center space-x-1.5">
+                      <History className="w-3.5 h-3.5" />
+                      <span>Chronologie des étapes de Discipolat</span>
+                    </div>
+                    <div className="space-y-1.5">
+                      {[...(selectedSoul.discipolat?.qualityHistory || [])]
+                        .reverse()
+                        .map((entry, idx) => (
+                          <div
+                            key={idx}
+                            className="p-2.5 bg-slate-50 border border-slate-200 rounded-[5px] flex flex-col sm:flex-row sm:items-center justify-between gap-1"
+                          >
+                            <div>
+                              <span className="font-bold text-indigo-950">
+                                {entry.fromQuality} → {entry.toQuality}
+                              </span>{' '}
+                              <span className="text-slate-700">— {entry.reason}</span>
+                            </div>
+                            <div className="text-[11px] font-mono text-slate-500 shrink-0">
+                              {entry.dateShort} · Par {entry.byName}
+                            </div>
+                          </div>
+                        ))}
+                    </div>
+                  </div>
+                )}
               </div>
             </>
           )}
@@ -860,7 +1215,6 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
       ) : (
         /* TAB 2 : TABLEAU DE SYNTHÈSE + COURBES PLEF & FRÉQUENCE DE CONTACT */
         <div className="space-y-5">
-          {/* Synthèse Table */}
           <div className="bg-white rounded-[5px] border border-slate-200 p-5 shadow-2xs">
             <div className="flex items-center justify-between mb-3">
               <div>
@@ -881,7 +1235,9 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
                     <th className="py-2 px-3 border-r border-slate-200">Téléphone</th>
                     <th className="py-2 px-3 border-r border-slate-200">Statut Discipolat</th>
                     <th className="py-2 px-3 border-r border-slate-200">Qualité</th>
-                    <th className="py-2 px-3 border-r border-slate-200">3 Derniers Mois (Fréquence & PLEF)</th>
+                    <th className="py-2 px-3 border-r border-slate-200">
+                      3 Derniers Mois (Fréquence & PLEF)
+                    </th>
                     <th className="py-2 px-3 text-center">Courbes</th>
                   </tr>
                 </thead>
@@ -951,10 +1307,8 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
             </div>
           </div>
 
-          {/* Courbes d'évolution pour l'âme sélectionnée */}
           {selectedSoul && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-              {/* Courbe PLEF */}
               <div className="bg-white rounded-[5px] border border-slate-200 p-5 shadow-2xs">
                 <h3 className="text-sm font-bold uppercase tracking-wider text-indigo-950 mb-1">
                   Courbe d'évolution PLEF — {selectedSoul.firstNames} {selectedSoul.lastName}
@@ -965,7 +1319,6 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
                 <PlefLineChart entries={soulFollowUpsAsc} />
               </div>
 
-              {/* Courbe Fréquence de contact */}
               <div className="bg-white rounded-[5px] border border-slate-200 p-5 shadow-2xs">
                 <h3 className="text-sm font-bold uppercase tracking-wider text-indigo-950 mb-1">
                   Courbe de Fréquence de contact — {selectedSoul.firstNames} {selectedSoul.lastName}

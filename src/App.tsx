@@ -58,7 +58,7 @@ function AppContent() {
   // Direct user to appropriate initial workspace based on role on sign-in
   useEffect(() => {
     if (!currentHost) return;
-    if (currentHost.role === 'Responsable') {
+    if (currentHost.role === 'Responsable' || currentHost.role === 'Invité') {
       setActiveTab('souls');
     } else if (currentHost.role === "Chef d'équipe") {
       setActiveTab('followup');
@@ -71,12 +71,15 @@ function AppContent() {
     return <LoginScreen />;
   }
 
+  const isGuest = currentHost.role === 'Invité';
+
   const handleOpenEditSoul = (soul: NewSoul) => {
     setEditingSoul(soul);
     setActiveTab('register');
   };
 
   const handleOpenFollowUpForSoul = (soul: NewSoul) => {
+    if (isGuest) return;
     setFocusedFollowUpSoulId(soul.id);
     setActiveTab('followup');
   };
@@ -90,6 +93,11 @@ function AppContent() {
             setEditingSoul(null);
           }
           setActiveTab(tab);
+        }}
+        onOpenFollowUpSoul={(soulId) => {
+          if (isGuest) return;
+          setFocusedFollowUpSoulId(soulId);
+          setActiveTab('followup');
         }}
       />
 
@@ -133,13 +141,13 @@ function AppContent() {
           />
         )}
 
-        {activeTab === 'followup' && (
+        {activeTab === 'followup' && !isGuest && (
           <FollowUpWorkspace initialSoulId={focusedFollowUpSoulId} />
         )}
 
         {activeTab === 'rex' && <RexView />}
 
-        {activeTab === 'reports' && <ReportsView />}
+        {activeTab === 'reports' && !isGuest && <ReportsView />}
 
         {activeTab === 'teams' &&
           (currentHost.role === 'Responsable' || currentHost.role === "Chef d'équipe") && (

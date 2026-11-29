@@ -8,7 +8,7 @@ const DAYS_FR = [
   'Samedi',
 ];
 
-const parseDateObject = (input?: string | Date | null): Date | null => {
+export const parseDateObject = (input?: string | Date | null): Date | null => {
   if (!input) return null;
   if (input instanceof Date) {
     return isNaN(input.getTime()) ? null : input;
@@ -85,9 +85,10 @@ export const formatLongDateFr = (dateInput?: string | Date | null): string => {
 /**
  * Convertit une chaîne de date (ISO, DD/MM/YYYY, Jour DD/MM/YYYY) vers YYYY-MM-DD pour <input type="date">
  */
-export const toIsoDateInput = (dateInput?: string | null): string => {
+export const toIsoDateInput = (dateInput?: string | null, fallbackToToday = true): string => {
+  if (!dateInput && !fallbackToToday) return '';
   const d = parseDateObject(dateInput);
-  if (!d) return new Date().toISOString().split('T')[0];
+  if (!d) return fallbackToToday ? new Date().toISOString().split('T')[0] : '';
   const year = d.getFullYear();
   const month = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
@@ -103,6 +104,47 @@ export const parseDateTimestamp = (dateInput?: string | null): number => {
 };
 
 /**
+ * Calcule l'âge en années à partir d'une date de naissance
+ */
+export const computeAgeFromDate = (
+  birthInput?: string | Date | null,
+  referenceDate: Date = new Date()
+): number | null => {
+  const dob = parseDateObject(birthInput);
+  if (!dob) return null;
+  let age = referenceDate.getFullYear() - dob.getFullYear();
+  const mDiff = referenceDate.getMonth() - dob.getMonth();
+  if (mDiff < 0 || (mDiff === 0 && referenceDate.getDate() < dob.getDate())) {
+    age -= 1;
+  }
+  return age >= 0 ? age : null;
+};
+
+/**
+ * Standardise un horaire vers "HHhMM" (ex: "16:30" -> "16h30")
+ */
+export const standardizeTimeFr = (timeStr: string): string => {
+  const clean = timeStr.trim();
+  const m = clean.match(/^(\d{1,2})[:hH](\d{2})$/);
+  if (!m) return clean;
+  return `${m[1].padStart(2, '0')}h${m[2]}`;
+};
+
+export const timeFrToInput = (timeStr: string): string => {
+  const m = timeStr.trim().match(/^(\d{1,2})[:hH](\d{2})$/);
+  if (!m) return '16:00';
+  return `${m[1].padStart(2, '0')}:${m[2]}`;
+};
+
+export const getDayNameFr = (date: Date = new Date()): string => DAYS_FR[date.getDay()];
+
+export const getTomorrowDayNameFr = (date: Date = new Date()): string => {
+  const tomorrow = new Date(date.getTime());
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  return DAYS_FR[tomorrow.getDay()];
+};
+
+/**
  * Règle métier : Un délai limite de 7 jours après la fin du mois marque un retard ("Hors délai" = OUI)
  * si le rapport mensuel n'est toujours pas finalisé (ou a été finalisé après le 7 du mois suivant).
  */
@@ -113,10 +155,7 @@ export const isMonthlyReportLate = (
   reportUpdatedAtIso?: string,
   now: Date = new Date()
 ): boolean => {
-  // Date limite : le 7 du mois suivant à 23:59:59
-  // Ex: pour Novembre (month=11), new Date(year, 11, 7, 23, 59, 59) = 7 Décembre
   const deadline = new Date(year, month, 7, 23, 59, 59, 999);
-
   const hasReport = Boolean(reportText && reportText.trim().length > 0);
   if (hasReport && reportUpdatedAtIso) {
     const submitted = new Date(reportUpdatedAtIso);
@@ -124,7 +163,5 @@ export const isMonthlyReportLate = (
       return submitted.getTime() > deadline.getTime();
     }
   }
-
-  // Pas encore renseigné : hors délai uniquement si la date limite est dépassée
   return now.getTime() > deadline.getTime();
 };

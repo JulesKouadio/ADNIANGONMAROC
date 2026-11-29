@@ -1,6 +1,7 @@
 import React from 'react';
 import { useChurch } from '../context/ChurchContext';
 import {
+  AGE_BRACKETS,
   ASSEMBLEE_DEPARTMENTS,
   DISCIPLESHIP_QUALITIES,
   WELCOME_CONTEXT_OPTIONS,
@@ -259,6 +260,66 @@ export const DashboardStats: React.FC = () => {
                 <div key={dep} className="flex items-center justify-between">
                   <span className="text-slate-700">{dep}</span>
                   <strong className="font-mono tabular-nums">{count}</strong>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* Fourth row: Démographie (Sexe & Tranches d'âge) */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="bg-white p-5 rounded-[5px] border border-slate-300 space-y-3">
+          <h2 className="text-sm font-bold uppercase tracking-wider text-indigo-950 border-b border-slate-200 pb-2">
+            Répartition par Sexe & Contact
+          </h2>
+          <div className="grid grid-cols-2 gap-3 text-xs">
+            <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-[5px] flex items-center justify-between">
+              <span className="text-slate-700 font-medium">Masculin</span>
+              <strong className="font-mono tabular-nums text-indigo-950">
+                {souls.filter((s) => s.gender === 'Masculin').length} (
+                {pct(souls.filter((s) => s.gender === 'Masculin').length)}%)
+              </strong>
+            </div>
+            <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-[5px] flex items-center justify-between">
+              <span className="text-slate-700 font-medium">Féminin</span>
+              <strong className="font-mono tabular-nums text-indigo-950">
+                {souls.filter((s) => s.gender === 'Féminin').length} (
+                {pct(souls.filter((s) => s.gender === 'Féminin').length)}%)
+              </strong>
+            </div>
+            <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-[5px] flex items-center justify-between">
+              <span className="text-slate-700 font-medium">Joignables (Tél)</span>
+              <strong className="font-mono tabular-nums text-emerald-800">
+                {souls.filter((s) => s.phoneReachable !== false).length}
+              </strong>
+            </div>
+            <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-[5px] flex items-center justify-between">
+              <span className="text-slate-700 font-medium">Non joignables (Provisoire)</span>
+              <strong className="font-mono tabular-nums text-amber-800">
+                {souls.filter((s) => s.phoneReachable === false).length}
+              </strong>
+            </div>
+          </div>
+        </div>
+
+        <div className="bg-white p-5 rounded-[5px] border border-slate-300 space-y-3">
+          <h2 className="text-sm font-bold uppercase tracking-wider text-indigo-950 border-b border-slate-200 pb-2">
+            Répartition par Tranche d'âge
+          </h2>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
+            {AGE_BRACKETS.map((b) => {
+              const label = `${b.name}, ${b.rangeLabel}`;
+              const count = souls.filter((s) => s.ageBracket === label).length;
+              return (
+                <div
+                  key={b.name}
+                  className="p-2 bg-slate-50 border border-slate-200 rounded-[5px] flex items-center justify-between gap-1"
+                >
+                  <span className="text-slate-700 truncate" title={label}>
+                    {b.name}
+                  </span>
+                  <strong className="font-mono tabular-nums text-indigo-950">{count}</strong>
                 </div>
               );
             })}
