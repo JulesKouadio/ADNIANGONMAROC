@@ -14,6 +14,8 @@ import {
   MapPin,
   Crosshair,
   X,
+  Copy,
+  Check,
 } from 'lucide-react';
 import { useChurch } from '../context/ChurchContext';
 import {
@@ -58,6 +60,13 @@ export const TeamsAndHostsManager: React.FC = () => {
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [sessionPasswords, setSessionPasswords] = useState<Record<string, string>>({});
+  const [lastSetCredentials, setLastSetCredentials] = useState<{
+    fullName: string;
+    username: string;
+    password: string;
+  } | null>(null);
+  const [copiedCreds, setCopiedCreds] = useState(false);
 
   // Team modal states
   const [showTeamModal, setShowTeamModal] = useState(false);
@@ -257,6 +266,7 @@ export const TeamsAndHostsManager: React.FC = () => {
     }
 
     try {
+      const cleanPw = hPassword.trim();
       if (editingHost) {
         await updateHost(editingHost.id, {
           lastName: hLastName.trim().toUpperCase(),
@@ -271,11 +281,20 @@ export const TeamsAndHostsManager: React.FC = () => {
           role,
           subRole: hSubRole,
           teamId: assignedTeam,
-          newPassword: hPassword.trim() || undefined,
+          newPassword: cleanPw || undefined,
         });
+        if (cleanPw) {
+          setSessionPasswords((prev) => ({ ...prev, [editingHost.id]: cleanPw }));
+          setLastSetCredentials({
+            fullName: `${toTitleCaseWords(hFirstNames.trim())} ${hLastName.trim().toUpperCase()}`,
+            username: hUsername.trim(),
+            password: cleanPw,
+          });
+          setCopiedCreds(false);
+        }
         setSuccessMsg(`Profil de ${hFirstNames} ${hLastName} mis à jour.`);
       } else {
-        await createHost({
+        const newHostId = await createHost({
           lastName: hLastName.trim().toUpperCase(),
           firstNames: toTitleCaseWords(hFirstNames.trim()),
           gender: hGender,
@@ -290,6 +309,15 @@ export const TeamsAndHostsManager: React.FC = () => {
           subRole: hSubRole,
           teamId: assignedTeam,
         });
+        if (cleanPw) {
+          setSessionPasswords((prev) => ({ ...prev, [newHostId]: cleanPw }));
+          setLastSetCredentials({
+            fullName: `${toTitleCaseWords(hFirstNames.trim())} ${hLastName.trim().toUpperCase()}`,
+            username: hUsername.trim(),
+            password: cleanPw,
+          });
+          setCopiedCreds(false);
+        }
         setSuccessMsg(`Hôte d'accueil ${hFirstNames} ${hLastName} créé avec succès.`);
       }
       setShowHostModal(false);
@@ -465,6 +493,39 @@ export const TeamsAndHostsManager: React.FC = () => {
           {successMsg}
         </div>
       )}
+      {lastSetCredentials && (
+        <div className="p-3.5 bg-indigo-50 border border-indigo-300 rounded-[5px] text-xs text-indigo-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <span className="font-bold">Accès configurés pour {lastSetCredentials.fullName} :</span>{' '}
+            Identifiant <strong className="font-mono">{lastSetCredentials.username}</strong> · Mot de passe{' '}
+            <strong className="font-mono">{lastSetCredentials.password}</strong>
+          </div>
+          <div className="flex items-center space-x-2 shrink-0">
+            <button
+              type="button"
+              onClick={async () => {
+                const text = `Accès Plateforme Accueil :\nNom d'utilisateur : ${lastSetCredentials.username}\nMot de passe : ${lastSetCredentials.password}`;
+                try {
+                  await navigator.clipboard.writeText(text);
+                  setCopiedCreds(true);
+                } catch {}
+              }}
+              className="inline-flex items-center space-x-1 px-2.5 py-1 bg-indigo-900 hover:bg-indigo-800 text-white rounded-[5px] font-bold"
+            >
+              {copiedCreds ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+              <span>{copiedCreds ? 'Copié' : 'Copier les accès'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setLastSetCredentials(null)}
+              className="p-1 text-indigo-700 hover:text-indigo-950"
+              title="Fermer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Section Équipes d'accompagnement (Responsable) */}
       {isResponsable && (
@@ -607,8 +668,10 @@ export const TeamsAndHostsManager: React.FC = () => {
           <table className="w-full text-left border-collapse text-xs">
             <thead className="bg-slate-100 text-slate-800 uppercase font-bold text-[11px] border-b border-slate-300">
               <tr>
-                <th className="py-2.5 px-3 border-r border-slate-200">Nom & Prénoms / Sexe</th>
+                <th className="py-2.5 px-3 border-r border-slate-200">Nom & Prénoms</th>
+                <th className="py-2.5 px-3 border-r border-slate-200">Sexe</th>
                 <th className="py-2.5 px-3 border-r border-slate-200">Identifiant</th>
+                <th className="py-2.5 px-3 border-r border-slate-200">Mot de passe</th>
                 <th className="py-2.5 px-3 border-r border-slate-200">Téléphone</th>
                 <th className="py-2.5 px-3 border-r border-slate-200">Commune · Quartier</th>
                 <th className="py-2.5 px-3 border-r border-slate-200">Profil / Rôle</th>
@@ -620,7 +683,7 @@ export const TeamsAndHostsManager: React.FC = () => {
             <tbody className="divide-y divide-slate-200">
               {visibleHosts.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-6 text-center text-slate-500 italic">
+                  <td colSpan={10} className="py-6 text-center text-slate-500 italic">
                     Aucun hôte d'accueil enregistré dans ce périmètre.
                   </td>
                 </tr>
@@ -631,15 +694,33 @@ export const TeamsAndHostsManager: React.FC = () => {
                       <div className="font-bold text-slate-900">
                         {h.lastName} {h.firstNames}
                       </div>
-                      {(h.gender || h.birthDateShort) && (
-                        <div className="text-[10px] text-slate-500">
-                          {h.gender || ''}
-                          {h.birthDateShort ? ` · ${h.birthDateShort}` : ''}
-                        </div>
+                      {h.birthDateShort && (
+                        <div className="text-[10px] text-slate-500">{h.birthDateShort}</div>
                       )}
+                    </td>
+                    <td className="py-2.5 px-3 border-r border-slate-200 whitespace-nowrap font-medium text-slate-700">
+                      {h.gender || '-'}
                     </td>
                     <td className="py-2.5 px-3 border-r border-slate-200 font-mono text-indigo-950 font-semibold">
                       {h.username}
+                    </td>
+                    <td className="py-2.5 px-3 border-r border-slate-200 whitespace-nowrap">
+                      {sessionPasswords[h.id] ? (
+                        <span className="font-mono text-xs font-bold text-indigo-950">
+                          {sessionPasswords[h.id]}
+                        </span>
+                      ) : h.passwordHash && !h.mustSetPassword ? (
+                        <span
+                          className="text-[11px] font-semibold text-slate-700"
+                          title="Mot de passe déjà haché de manière irréversible. Utilisez Modifier pour en définir un nouveau visible."
+                        >
+                          •••••• (Protégé)
+                        </span>
+                      ) : (
+                        <span className="text-[11px] font-semibold text-amber-800">
+                          À définir
+                        </span>
+                      )}
                     </td>
                     <td className="py-2.5 px-3 border-r border-slate-200 font-mono tabular-nums whitespace-nowrap">
                       {h.phone || '-'}

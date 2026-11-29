@@ -198,6 +198,11 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
   const [discError, setDiscError] = useState<string | null>(null);
 
   useEffect(() => {
+    setDiscMessage(null);
+    setDiscError(null);
+  }, [selectedSoul?.id]);
+
+  useEffect(() => {
     if (!selectedSoul) return;
     const d = selectedSoul.discipolat;
     setDiscStatus(d?.status || 'En attente');
@@ -214,9 +219,7 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
     setRenewalDateIso(toIsoDateInput(d?.renewalDateShort));
     setDepartment(d?.department || '');
     setDepartmentDateIso(toIsoDateInput(d?.departmentDateShort));
-    setDiscMessage(null);
-    setDiscError(null);
-  }, [selectedSoul]);
+  }, [selectedSoul?.id, selectedSoul?.updatedAt]);
 
   const savedQuality = selectedSoul?.discipolat?.quality || 'Nouveau';
   const qualityChanged = discQuality !== savedQuality;

@@ -575,8 +575,10 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
           ? weekSlots[0]?.startTime || weekendSlots[0]?.startTime || ''
           : editingSoul?.visitTime || '',
       visitRefusalReason:
-        accueilMode === 'long' && !canReceiveVisit
-          ? visitRefusalReason.trim()
+        accueilMode === 'long'
+          ? canReceiveVisit
+            ? ''
+            : visitRefusalReason.trim()
           : editingSoul?.visitRefusalReason || '',
       arrivalContext: accueilMode === 'long' ? arrivalContext : editingSoul?.arrivalContext,
       arrivalSubContext:
