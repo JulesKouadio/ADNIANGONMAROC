@@ -152,13 +152,13 @@ export const isMonthlyReportLate = (
   year: number,
   month: number, // 1 à 12
   reportText?: string,
-  reportUpdatedAtIso?: string,
+  reportSubmittedAtIso?: string,
   now: Date = new Date()
 ): boolean => {
   const deadline = new Date(year, month, 7, 23, 59, 59, 999);
   const hasReport = Boolean(reportText && reportText.trim().length > 0);
-  if (hasReport && reportUpdatedAtIso) {
-    const submitted = new Date(reportUpdatedAtIso);
+  if (hasReport && reportSubmittedAtIso) {
+    const submitted = new Date(reportSubmittedAtIso);
     if (!isNaN(submitted.getTime())) {
       return submitted.getTime() > deadline.getTime();
     }

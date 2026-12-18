@@ -2,40 +2,159 @@ import React, { useMemo, useState } from 'react';
 import { Download, Printer } from 'lucide-react';
 import { useChurch } from '../context/ChurchContext';
 import {
-  MONTHS_FR,
   frequencyToMonthlyScore,
+  MONTHS_FR,
   getGrowthEvaluationSummary,
 } from '../data/churchConstants';
 import { formatDateFr, formatShortDateFr, isMonthlyReportLate } from '../utils/date';
 
 export const ReportsView: React.FC = () => {
-  const { currentHost, followUps, teams } = useChurch();
+  const { currentHost, followUps, teams, reviewLateReportEditRequest } = useChurch();
 
   const isResponsable = currentHost?.role === 'Responsable';
   const isChefEquipe = currentHost?.role === "Chef d'équipe";
-  const isInvite = currentHost?.role === 'Invité';
 
   const [filterYear, setFilterYear] = useState<string>('ALL');
   const [filterMonth, setFilterMonth] = useState<string>('ALL');
   const [filterTeam, setFilterTeam] = useState<string>('ALL');
   const [filterLate, setFilterLate] = useState<string>('ALL');
+  const [summaryYear, setSummaryYear] = useState<string>(String(new Date().getFullYear()));
+  const [summaryMonth, setSummaryMonth] = useState<string>('ALL');
+  const [reviewingRequestId, setReviewingRequestId] = useState<string | null>(null);
+  const [reviewError, setReviewError] = useState<string | null>(null);
 
-  // Visibilité verticale & invisibilité horizontale :
-  // - Responsable : tout
-  // - Chef d'équipe : son équipe uniquement
-  // - Accompagnateur : ses propres rapports uniquement
+  // Detail rows are private to the report owner and their vertical supervisors.
   const scopedFollowUps = useMemo(() => {
-    if (!currentHost || isInvite) return [];
     if (isResponsable) return followUps;
-    if (isChefEquipe) {
-      return followUps.filter(
-        (f) =>
-          (Boolean(currentHost.teamId) && f.teamId === currentHost.teamId) ||
-          f.accompagnateurId === currentHost.id
-      );
+    if (isChefEquipe && currentHost?.teamId) {
+      return followUps.filter((entry) => entry.teamId === currentHost.teamId);
     }
-    return followUps.filter((f) => f.accompagnateurId === currentHost.id);
-  }, [followUps, currentHost, isInvite, isResponsable, isChefEquipe]);
+    return followUps.filter((entry) => entry.accompagnateurId === currentHost?.id);
+  }, [followUps, isResponsable, isChefEquipe, currentHost]);
+
+  const summaryYears = useMemo(() => {
+    const values = new Set(followUps.map((entry) => entry.year));
+    values.add(new Date().getFullYear());
+    return Array.from(values).sort((a, b) => b - a);
+  }, [followUps]);
+
+  const publicSummaryEntries = useMemo(
+    () =>
+      followUps.filter((entry) => {
+        const matchYear = summaryYear === 'ALL' || entry.year === Number(summaryYear);
+        const matchMonth = summaryMonth === 'ALL' || entry.month === Number(summaryMonth);
+        return matchYear && matchMonth;
+      }),
+    [followUps, summaryYear, summaryMonth]
+  );
+
+  const summarize = (entries: typeof followUps) => {
+    const reportCount = entries.filter((entry) => Boolean(entry.report?.trim())).length;
+    const onTimeCount = entries.filter(
+      (entry) =>
+        Boolean(entry.report?.trim()) &&
+        !isMonthlyReportLate(
+          entry.year,
+          entry.month,
+          entry.report,
+          entry.reportSubmittedAt || entry.reportUpdatedAt
+        )
+    ).length;
+    const lateCount = entries.filter((entry) =>
+      isMonthlyReportLate(
+        entry.year,
+        entry.month,
+        entry.report,
+        entry.reportSubmittedAt || entry.reportUpdatedAt
+      )
+    ).length;
+    return {
+      entryCount: entries.length,
+      reportCount,
+      onTimeCount,
+      lateCount,
+      averagePlef:
+        entries.length > 0
+          ? (
+              entries.reduce(
+                (total, entry) =>
+                  total + entry.plefP + entry.plefL + entry.plefE + entry.plefF,
+                0
+              ) /
+              entries.length
+            ).toFixed(1)
+          : '0.0',
+      averageFrequency:
+        entries.length > 0
+          ? (
+              entries.reduce(
+                (total, entry) => total + frequencyToMonthlyScore(entry.contactFrequency),
+                0
+              ) / entries.length
+            ).toFixed(1)
+          : '0.0',
+    };
+  };
+
+  const groupSummary = (
+    entries: typeof followUps,
+    getKey: (entry: (typeof followUps)[number]) => string,
+    getLabel: (entry: (typeof followUps)[number]) => string
+  ) => {
+    const groups = new Map<string, (typeof followUps)[number][]>();
+    entries.forEach((entry) => {
+      const key = getKey(entry);
+      groups.set(key, [...(groups.get(key) || []), entry]);
+    });
+    return Array.from(groups.entries())
+      .map(([key, groupEntries]) => ({
+        key,
+        label: getLabel(groupEntries[0]),
+        ...summarize(groupEntries),
+      }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+  };
+
+  const teamSummary = useMemo(
+    () =>
+      groupSummary(
+        publicSummaryEntries,
+        (entry) => entry.teamId || entry.teamName || 'non-assignee',
+        (entry) => entry.teamName || 'Non assignée'
+      ),
+    [publicSummaryEntries]
+  );
+  const hostSummary = useMemo(
+    () =>
+      groupSummary(
+        publicSummaryEntries,
+        (entry) => entry.accompagnateurId || entry.accompagnateurName,
+        (entry) => entry.accompagnateurName
+      ),
+    [publicSummaryEntries]
+  );
+
+  const pendingEditRequests = useMemo(
+    () =>
+      isResponsable
+        ? followUps.filter((entry) => entry.reportEditRequest?.status === 'pending')
+        : [],
+    [followUps, isResponsable]
+  );
+
+  const handleReviewEditRequest = async (id: string, approve: boolean) => {
+    setReviewError(null);
+    setReviewingRequestId(id);
+    try {
+      await reviewLateReportEditRequest(id, approve);
+    } catch (err) {
+      setReviewError(
+        err instanceof Error ? err.message : 'Impossible de traiter cette demande.'
+      );
+    } finally {
+      setReviewingRequestId(null);
+    }
+  };
 
   const years = useMemo(() => {
     const set = new Set<number>(scopedFollowUps.map((f) => f.year));
@@ -48,7 +167,12 @@ export const ReportsView: React.FC = () => {
       const matchYear = filterYear === 'ALL' || r.year === Number(filterYear);
       const matchMonth = filterMonth === 'ALL' || r.month === Number(filterMonth);
       const matchTeam = filterTeam === 'ALL' || r.teamId === filterTeam;
-      const late = isMonthlyReportLate(r.year, r.month, r.report, r.reportUpdatedAt);
+      const late = isMonthlyReportLate(
+        r.year,
+        r.month,
+        r.report,
+        r.reportSubmittedAt || r.reportUpdatedAt
+      );
       const matchLate =
         filterLate === 'ALL' ||
         (filterLate === 'YES' && late) ||
@@ -56,90 +180,6 @@ export const ReportsView: React.FC = () => {
       return matchYear && matchMonth && matchTeam && matchLate;
     });
   }, [scopedFollowUps, filterYear, filterMonth, filterTeam, filterLate]);
-
-  // Synthèse globale par Accompagnateur
-  const synthesisByAccompagnateur = useMemo(() => {
-    const map = new Map<
-      string,
-      {
-        id: string;
-        name: string;
-        teamName: string;
-        totalEntries: number;
-        completedReports: number;
-        onTime: number;
-        late: number;
-        plefSum: number;
-        freqSum: number;
-      }
-    >();
-
-    for (const r of filteredReports) {
-      const key = r.accompagnateurId || r.accompagnateurName;
-      const late = isMonthlyReportLate(r.year, r.month, r.report, r.reportUpdatedAt);
-      const hasRep = Boolean(r.report && r.report.trim().length > 0);
-      const existing = map.get(key) || {
-        id: key,
-        name: r.accompagnateurName,
-        teamName: r.teamName || '-',
-        totalEntries: 0,
-        completedReports: 0,
-        onTime: 0,
-        late: 0,
-        plefSum: 0,
-        freqSum: 0,
-      };
-      existing.totalEntries += 1;
-      if (hasRep) existing.completedReports += 1;
-      if (late) existing.late += 1;
-      else existing.onTime += 1;
-      existing.plefSum += r.plefP + r.plefL + r.plefE + r.plefF;
-      existing.freqSum += frequencyToMonthlyScore(r.contactFrequency);
-      map.set(key, existing);
-    }
-    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
-  }, [filteredReports]);
-
-  // Synthèse globale par Équipe (Responsable)
-  const synthesisByTeam = useMemo(() => {
-    const map = new Map<
-      string,
-      {
-        id: string;
-        name: string;
-        totalEntries: number;
-        completedReports: number;
-        onTime: number;
-        late: number;
-        plefSum: number;
-        freqSum: number;
-      }
-    >();
-
-    for (const r of filteredReports) {
-      const key = r.teamId || 'unassigned';
-      const late = isMonthlyReportLate(r.year, r.month, r.report, r.reportUpdatedAt);
-      const hasRep = Boolean(r.report && r.report.trim().length > 0);
-      const existing = map.get(key) || {
-        id: key,
-        name: r.teamName || 'Sans équipe',
-        totalEntries: 0,
-        completedReports: 0,
-        onTime: 0,
-        late: 0,
-        plefSum: 0,
-        freqSum: 0,
-      };
-      existing.totalEntries += 1;
-      if (hasRep) existing.completedReports += 1;
-      if (late) existing.late += 1;
-      else existing.onTime += 1;
-      existing.plefSum += r.plefP + r.plefL + r.plefE + r.plefF;
-      existing.freqSum += frequencyToMonthlyScore(r.contactFrequency);
-      map.set(key, existing);
-    }
-    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
-  }, [filteredReports]);
 
   const exportReportsCsv = () => {
     if (filteredReports.length === 0) return;
@@ -160,7 +200,12 @@ export const ReportsView: React.FC = () => {
     ];
     const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const rows = filteredReports.map((r) => {
-      const late = isMonthlyReportLate(r.year, r.month, r.report, r.reportUpdatedAt);
+      const late = isMonthlyReportLate(
+        r.year,
+        r.month,
+        r.report,
+        r.reportSubmittedAt || r.reportUpdatedAt
+      );
       const mLabel = MONTHS_FR.find((m) => m.value === r.month)?.label || r.month;
       const evalSummary = getGrowthEvaluationSummary(r.plefP, r.plefL, r.plefE, r.plefF);
       return [
@@ -191,16 +236,6 @@ export const ReportsView: React.FC = () => {
     URL.revokeObjectURL(url);
   };
 
-  if (isInvite) {
-    return (
-      <div className="max-w-3xl mx-auto py-10 px-4">
-        <div className="bg-white rounded-[5px] border border-slate-300 p-6 text-center text-xs text-slate-700">
-          L'accès aux rapports d'accompagnement n'est pas autorisé pour le profil « Invité ».
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="max-w-[98%] mx-auto py-6 px-2 sm:px-4 space-y-5">
       {/* Print Header */}
@@ -217,14 +252,14 @@ export const ReportsView: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 print:hidden">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
-            Rapports Mensuels, Synthèse & Suivi des Délais
+            Rapports Mensuels & Suivi des Délais
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
             {isResponsable
-              ? 'Consultation et synthèse complète des rapports de toutes les équipes.'
+              ? 'Consultation et extraction complète des rapports de toutes les équipes.'
               : isChefEquipe
-              ? `Consultation et synthèse de votre équipe (${currentHost?.teamName || 'Équipe'}).`
-              : 'Vos rapports mensuels personnels (invisibilité horizontale entre accompagnateurs).'}{' '}
+                ? `Consultation des rapports de votre équipe (${currentHost?.teamName || 'Personnel'}).`
+                : 'Consultation limitée à vos propres rapports.'}{' '}
             Délai réglementaire : 7 jours après la fin du mois.
           </p>
         </div>
@@ -252,6 +287,156 @@ export const ReportsView: React.FC = () => {
           )}
         </div>
       </div>
+
+      <section className="bg-white rounded-[5px] border border-slate-200 p-4 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-bold uppercase tracking-wider text-indigo-950">
+              Synthèse statistique par équipe et accompagnateur
+            </h2>
+            <p className="text-[11px] text-slate-500 mt-1">
+              Résultats agrégés consultables par tous les profils non invités; aucun rapport individuel n’est affiché ici.
+            </p>
+          </div>
+          <div className="flex gap-2">
+            <select
+              aria-label="Année de la synthèse globale"
+              value={summaryYear}
+              onChange={(e) => setSummaryYear(e.target.value)}
+              className="px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-[5px] text-xs font-semibold"
+            >
+              <option value="ALL">Toutes les années</option>
+              {summaryYears.map((year) => (
+                <option key={year} value={year}>
+                  {year}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Mois de la synthèse globale"
+              value={summaryMonth}
+              onChange={(e) => setSummaryMonth(e.target.value)}
+              className="px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-[5px] text-xs font-semibold"
+            >
+              <option value="ALL">Tous les mois</option>
+              {MONTHS_FR.map((month) => (
+                <option key={month.value} value={month.value}>
+                  {month.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+          {[
+            { title: 'Par équipe', rows: teamSummary },
+            { title: 'Par accompagnateur', rows: hostSummary },
+          ].map(({ title, rows }) => (
+            <div key={title} className="overflow-x-auto border border-slate-200 rounded-[5px]">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead className="bg-slate-100 text-slate-800 uppercase font-bold text-[10px]">
+                  <tr>
+                    <th className="py-2 px-2 border-r border-slate-200">{title}</th>
+                    <th className="py-2 px-2 border-r border-slate-200">Lignes</th>
+                    <th className="py-2 px-2 border-r border-slate-200">Rapports saisis</th>
+                    <th className="py-2 px-2 border-r border-slate-200">À temps</th>
+                    <th className="py-2 px-2 border-r border-slate-200">Hors délai*</th>
+                    <th className="py-2 px-2 border-r border-slate-200">PLEF moyen</th>
+                    <th className="py-2 px-2">Contacts/mois moyen</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {rows.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-4 text-center text-slate-500 italic">
+                        Aucune donnée pour cette période.
+                      </td>
+                    </tr>
+                  ) : (
+                    rows.map((row) => (
+                      <tr key={row.key}>
+                        <td className="py-2 px-2 border-r border-slate-200 font-semibold">{row.label}</td>
+                        <td className="py-2 px-2 border-r border-slate-200 text-center">{row.entryCount}</td>
+                        <td className="py-2 px-2 border-r border-slate-200 text-center">{row.reportCount}</td>
+                        <td className="py-2 px-2 border-r border-slate-200 text-center">{row.onTimeCount}</td>
+                        <td className="py-2 px-2 border-r border-slate-200 text-center">{row.lateCount}</td>
+                        <td className="py-2 px-2 border-r border-slate-200 text-center">{row.averagePlef}/20</td>
+                        <td className="py-2 px-2 text-center">{row.averageFrequency}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          ))}
+        </div>
+        <p className="text-[10px] text-slate-500">
+          * Compte aussi les rapports manquants après la date limite.
+        </p>
+      </section>
+
+      {isResponsable && (
+        <section className="bg-white rounded-[5px] border border-amber-300 p-4 space-y-3">
+          <div>
+            <h2 className="text-sm font-bold uppercase tracking-wider text-amber-950">
+              Demandes d’ouverture de rapport
+            </h2>
+            <p className="text-[11px] text-slate-600 mt-1">
+              Une autorisation ouvre l’édition au demandeur pendant sept jours à compter de son approbation.
+            </p>
+          </div>
+          {reviewError && (
+            <p role="alert" className="p-2 bg-rose-50 border border-rose-300 rounded-[5px] text-xs text-rose-900">
+              {reviewError}
+            </p>
+          )}
+          {pendingEditRequests.length === 0 ? (
+            <p className="text-xs text-slate-500 italic">Aucune demande en attente.</p>
+          ) : (
+            <div className="space-y-2">
+              {pendingEditRequests.map((entry) => {
+                const request = entry.reportEditRequest!;
+                const month = MONTHS_FR.find((item) => item.value === entry.month)?.label || entry.month;
+                return (
+                  <div
+                    key={entry.id}
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 bg-amber-50 border border-amber-200 rounded-[5px]"
+                  >
+                    <div className="text-xs text-amber-950">
+                      <p className="font-bold">
+                        {request.requestedByName} · {entry.soulName} · {month} {entry.year}
+                      </p>
+                      <p className="mt-0.5">
+                        Demandée le {formatShortDateFr(request.requestedAt)}
+                        {request.reason ? ` · Motif : ${request.reason}` : ''}
+                      </p>
+                    </div>
+                    <div className="flex gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={reviewingRequestId === entry.id}
+                        onClick={() => handleReviewEditRequest(entry.id, false)}
+                        className="px-3 py-1.5 bg-white border border-amber-400 hover:bg-amber-100 disabled:opacity-50 rounded-[5px] text-xs font-bold"
+                      >
+                        Refuser
+                      </button>
+                      <button
+                        type="button"
+                        disabled={reviewingRequestId === entry.id}
+                        onClick={() => handleReviewEditRequest(entry.id, true)}
+                        className="px-3 py-1.5 bg-indigo-900 hover:bg-indigo-800 disabled:opacity-50 text-white rounded-[5px] text-xs font-bold"
+                      >
+                        Accorder 7 jours
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Filters */}
       <div className="bg-white rounded-[5px] p-3 border border-slate-200 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs print:hidden">
@@ -296,9 +481,7 @@ export const ReportsView: React.FC = () => {
           </select>
         ) : (
           <div className="px-3 py-1.5 bg-slate-100 border border-slate-200 rounded-[5px] font-semibold text-slate-600">
-            {isChefEquipe
-              ? `Équipe : ${currentHost?.teamName || '-'}`
-              : `Personnel : ${currentHost?.firstNames} ${currentHost?.lastName}`}
+            Équipe : {currentHost?.teamName || 'Affectation personnelle'}
           </div>
         )}
 
@@ -313,98 +496,7 @@ export const ReportsView: React.FC = () => {
         </select>
       </div>
 
-      {/* Synthèse globale par Équipe (Responsable) et par Accompagnateur */}
-      {filteredReports.length > 0 && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {isResponsable && (
-            <div className="bg-white rounded-[5px] border border-slate-300 p-4 shadow-2xs space-y-2.5">
-              <h2 className="text-xs font-bold uppercase tracking-wider text-indigo-950 border-b border-slate-200 pb-1.5">
-                Synthèse Globale par Équipe
-              </h2>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead className="bg-slate-100 text-slate-700 text-[11px] uppercase border-b border-slate-200">
-                    <tr>
-                      <th className="py-1.5 px-2">Équipe</th>
-                      <th className="py-1.5 px-2 text-center">Suivis</th>
-                      <th className="py-1.5 px-2 text-center">Rédigés</th>
-                      <th className="py-1.5 px-2 text-center">À temps / Retard</th>
-                      <th className="py-1.5 px-2 text-center">PLEF moy.</th>
-                      <th className="py-1.5 px-2 text-center">Contacts/m</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {synthesisByTeam.map((t) => (
-                      <tr key={t.id}>
-                        <td className="py-1.5 px-2 font-bold text-slate-900">{t.name}</td>
-                        <td className="py-1.5 px-2 text-center font-mono">{t.totalEntries}</td>
-                        <td className="py-1.5 px-2 text-center font-mono">{t.completedReports}</td>
-                        <td className="py-1.5 px-2 text-center font-mono">
-                          <span className="text-emerald-700">{t.onTime}</span> /{' '}
-                          <span className="text-rose-700">{t.late}</span>
-                        </td>
-                        <td className="py-1.5 px-2 text-center font-mono font-bold text-indigo-950">
-                          {(t.plefSum / t.totalEntries).toFixed(1)}/20
-                        </td>
-                        <td className="py-1.5 px-2 text-center font-mono">
-                          {(t.freqSum / t.totalEntries).toFixed(1)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-
-          <div
-            className={`bg-white rounded-[5px] border border-slate-300 p-4 shadow-2xs space-y-2.5 ${
-              !isResponsable ? 'lg:col-span-2' : ''
-            }`}
-          >
-            <h2 className="text-xs font-bold uppercase tracking-wider text-indigo-950 border-b border-slate-200 pb-1.5">
-              Synthèse Globale par Accompagnateur
-            </h2>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead className="bg-slate-100 text-slate-700 text-[11px] uppercase border-b border-slate-200">
-                  <tr>
-                    <th className="py-1.5 px-2">Accompagnateur</th>
-                    <th className="py-1.5 px-2">Équipe</th>
-                    <th className="py-1.5 px-2 text-center">Suivis</th>
-                    <th className="py-1.5 px-2 text-center">Rédigés</th>
-                    <th className="py-1.5 px-2 text-center">À temps / Retard</th>
-                    <th className="py-1.5 px-2 text-center">PLEF moy.</th>
-                    <th className="py-1.5 px-2 text-center">Contacts/m</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {synthesisByAccompagnateur.map((a) => (
-                    <tr key={a.id}>
-                      <td className="py-1.5 px-2 font-bold text-slate-900">{a.name}</td>
-                      <td className="py-1.5 px-2 text-slate-600">{a.teamName}</td>
-                      <td className="py-1.5 px-2 text-center font-mono">{a.totalEntries}</td>
-                      <td className="py-1.5 px-2 text-center font-mono">{a.completedReports}</td>
-                      <td className="py-1.5 px-2 text-center font-mono">
-                        <span className="text-emerald-700">{a.onTime}</span> /{' '}
-                        <span className="text-rose-700">{a.late}</span>
-                      </td>
-                      <td className="py-1.5 px-2 text-center font-mono font-bold text-indigo-950">
-                        {(a.plefSum / a.totalEntries).toFixed(1)}/20
-                      </td>
-                      <td className="py-1.5 px-2 text-center font-mono">
-                        {(a.freqSum / a.totalEntries).toFixed(1)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Table détaillée ligne par ligne */}
+      {/* Table */}
       <div className="bg-white rounded-[5px] border border-slate-300 shadow-2xs overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
@@ -434,7 +526,7 @@ export const ReportsView: React.FC = () => {
                     r.year,
                     r.month,
                     r.report,
-                    r.reportUpdatedAt
+                    r.reportSubmittedAt || r.reportUpdatedAt
                   );
                   const mLabel =
                     MONTHS_FR.find((m) => m.value === r.month)?.label || String(r.month);

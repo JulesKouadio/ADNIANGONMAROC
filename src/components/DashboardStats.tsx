@@ -1,43 +1,138 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import { useChurch } from '../context/ChurchContext';
 import {
   AGE_BRACKETS,
   ASSEMBLEE_DEPARTMENTS,
   DISCIPLESHIP_QUALITIES,
+  frequencyToMonthlyScore,
+  MONTHS_FR,
   WELCOME_CONTEXT_OPTIONS,
 } from '../data/churchConstants';
 import { isMonthlyReportLate } from '../utils/date';
+import { canViewIndividualHostStats } from '../utils/statisticsAccess';
 
 export const DashboardStats: React.FC = () => {
-  const { souls, teams, followUps } = useChurch();
+  const { currentHost, hosts, souls, teams, followUps } = useChurch();
+  const [viewMode, setViewMode] = useState<'global' | 'team' | 'individual'>('global');
+  const [selectedTeamId, setSelectedTeamId] = useState('');
+  const [selectedHostId, setSelectedHostId] = useState('');
+  const [trendYear, setTrendYear] = useState<string>(String(new Date().getFullYear()));
+  const availableIndividualHosts = useMemo(() => {
+    if (!currentHost) return [];
+    const allHosts = hosts.some((host) => host.id === currentHost.id)
+      ? hosts
+      : [currentHost, ...hosts];
+    return allHosts
+      .filter(
+        (host) =>
+          host.status === 'active' && canViewIndividualHostStats(currentHost, host)
+      )
+      .sort((a, b) =>
+        `${a.lastName} ${a.firstNames}`.localeCompare(`${b.lastName} ${b.firstNames}`)
+      );
+  }, [currentHost, hosts]);
 
-  const total = souls.length;
+  const selectedTeam =
+    teams.find((team) => team.id === selectedTeamId) ||
+    teams.find((team) => team.id === currentHost?.teamId) ||
+    teams[0];
+  const selectedHost =
+    availableIndividualHosts.find((host) => host.id === selectedHostId) ||
+    availableIndividualHosts.find((host) => host.id === currentHost?.id) ||
+    availableIndividualHosts[0];
+
+  const statsSouls = useMemo(() => {
+    if (viewMode === 'team') {
+      return selectedTeam ? souls.filter((soul) => soul.assignedTeamId === selectedTeam.id) : [];
+    }
+    if (viewMode === 'individual') {
+      return selectedHost
+        ? souls.filter(
+            (soul) =>
+              soul.recordedById === selectedHost.id ||
+              soul.assignedAccompagnateurId === selectedHost.id
+          )
+        : [];
+    }
+    return souls;
+  }, [souls, viewMode, selectedTeam, selectedHost]);
+
+  const statsFollowUps = useMemo(() => {
+    if (viewMode === 'team') {
+      return selectedTeam
+        ? followUps.filter((entry) => entry.teamId === selectedTeam.id)
+        : [];
+    }
+    if (viewMode === 'individual') {
+      return selectedHost
+        ? followUps.filter((entry) => entry.accompagnateurId === selectedHost.id)
+        : [];
+    }
+    return followUps;
+  }, [followUps, viewMode, selectedTeam, selectedHost]);
+
+  const trendYears = useMemo(() => {
+    const years = new Set(statsFollowUps.map((entry) => entry.year));
+    years.add(new Date().getFullYear());
+    return Array.from(years).sort((a, b) => b - a);
+  }, [statsFollowUps]);
+  const monthlyTrends = useMemo(
+    () =>
+      MONTHS_FR.map((month) => {
+        const entries = statsFollowUps.filter(
+          (entry) =>
+            entry.month === month.value &&
+            (trendYear === 'ALL' || entry.year === Number(trendYear))
+        );
+        if (entries.length === 0) {
+          return { label: month.short, entryCount: 0, averagePlef: null, averageFrequency: null };
+        }
+        return {
+          label: month.short,
+          entryCount: entries.length,
+          averagePlef:
+            entries.reduce(
+              (total, entry) =>
+                total + entry.plefP + entry.plefL + entry.plefE + entry.plefF,
+              0
+            ) / entries.length,
+          averageFrequency:
+            entries.reduce(
+              (total, entry) => total + frequencyToMonthlyScore(entry.contactFrequency),
+              0
+            ) / entries.length,
+        };
+      }),
+    [statsFollowUps, trendYear]
+  );
+
+  const total = statsSouls.length;
   const pct = (n: number) => (total > 0 ? Math.round((n / total) * 100) : 0);
 
   // Modes & États
-  const expressCount = souls.filter((s) => s.accueilMode === 'express').length;
-  const longCount = souls.filter((s) => s.accueilMode === 'long').length;
-  const openCount = souls.filter((s) => s.followUpState === 'ouvert').length;
-  const waitingCount = souls.filter((s) => s.followUpState === 'en_attente_decision').length;
-  const closedCount = souls.filter((s) => s.followUpState === 'ferme').length;
+  const expressCount = statsSouls.filter((s) => s.accueilMode === 'express').length;
+  const longCount = statsSouls.filter((s) => s.accueilMode === 'long').length;
+  const openCount = statsSouls.filter((s) => s.followUpState === 'ouvert').length;
+  const waitingCount = statsSouls.filter((s) => s.followUpState === 'en_attente_decision').length;
+  const closedCount = statsSouls.filter((s) => s.followUpState === 'ferme').length;
 
   // Vie spirituelle
-  const christianCount = souls.filter((s) => s.isChristian).length;
-  const memberCount = souls.filter((s) => s.isAssemblyMember).length;
-  const baptizedInitialCount = souls.filter((s) => s.isBaptized).length;
+  const christianCount = statsSouls.filter((s) => s.isChristian).length;
+  const memberCount = statsSouls.filter((s) => s.isAssemblyMember).length;
+  const baptizedInitialCount = statsSouls.filter((s) => s.isBaptized).length;
 
   // Discipolat
-  const basicValidated = souls.filter((s) => s.discipolat?.basicCourse === 'Validé').length;
-  const catechismValidated = souls.filter((s) => s.discipolat?.catechism === 'Validé').length;
-  const discBaptizedValid = souls.filter(
+  const basicValidated = statsSouls.filter((s) => s.discipolat?.basicCourse === 'Validé').length;
+  const catechismValidated = statsSouls.filter((s) => s.discipolat?.catechism === 'Validé').length;
+  const discBaptizedValid = statsSouls.filter(
     (s) => s.discipolat?.isBaptized && s.discipolat?.baptismValidity === 'Valide'
   ).length;
-  const integratedDept = souls.filter((s) => Boolean(s.discipolat?.department)).length;
+  const integratedDept = statsSouls.filter((s) => Boolean(s.discipolat?.department)).length;
 
   // Rapports & Délais
-  const totalMonthlyEntries = followUps.length;
-  const lateReportsCount = followUps.filter((f) =>
-    isMonthlyReportLate(f.year, f.month, f.report, f.reportUpdatedAt)
+  const totalMonthlyEntries = statsFollowUps.length;
+  const lateReportsCount = statsFollowUps.filter((f) =>
+    isMonthlyReportLate(f.year, f.month, f.report, f.reportSubmittedAt || f.reportUpdatedAt)
   ).length;
   const onTimeReportsCount = totalMonthlyEntries - lateReportsCount;
 
@@ -45,18 +140,26 @@ export const DashboardStats: React.FC = () => {
   const avgPlef =
     totalMonthlyEntries > 0
       ? (
-          followUps.reduce((acc, f) => acc + f.plefP + f.plefL + f.plefE + f.plefF, 0) /
+          statsFollowUps.reduce((acc, f) => acc + f.plefP + f.plefL + f.plefE + f.plefF, 0) /
           totalMonthlyEntries
         ).toFixed(1)
       : '0.0';
 
   // Communes distribution
-  const communeCounts = souls.reduce<Record<string, number>>((acc, s) => {
+  const communeCounts = statsSouls.reduce<Record<string, number>>((acc, s) => {
     const key = s.commune || 'Non précisée';
     acc[key] = (acc[key] || 0) + 1;
     return acc;
   }, {});
   const sortedCommunes = Object.entries(communeCounts).sort((a, b) => b[1] - a[1]);
+  const teamsToDisplay =
+    viewMode === 'team' ? (selectedTeam ? [selectedTeam] : []) : teams;
+  const scopeDescription =
+    viewMode === 'team'
+      ? `Synthèse de l’équipe ${selectedTeam?.name || 'non sélectionnée'}.`
+      : viewMode === 'individual'
+        ? `Synthèse individuelle de ${selectedHost ? `${selectedHost.firstNames} ${selectedHost.lastName}` : 'l’hôte non sélectionné'}.`
+        : 'Synthèse globale de toutes les équipes et de tous les hôtes.';
 
   return (
     <div className="max-w-7xl mx-auto py-6 px-4 sm:px-6 lg:px-8 space-y-6">
@@ -65,8 +168,78 @@ export const DashboardStats: React.FC = () => {
           Statistiques Chiffrées d'Enregistrement et de Suivi
         </h1>
         <p className="text-xs text-slate-500 mt-0.5">
-          États de synthèse consultables par l'ensemble des hôtes d'accueil et accompagnateurs.
+          {scopeDescription}
         </p>
+      </div>
+
+      <div className="bg-white p-4 rounded-[5px] border border-slate-300 grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
+            Niveau de synthèse
+          </label>
+          <select
+            aria-label="Niveau de synthèse"
+            value={viewMode}
+            onChange={(event) =>
+              setViewMode(event.target.value as 'global' | 'team' | 'individual')
+            }
+            className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-[5px] text-xs font-semibold"
+          >
+            <option value="global">Vue globale</option>
+            <option value="team">Vue d’équipe</option>
+            <option value="individual">Vue individuelle</option>
+          </select>
+        </div>
+        {viewMode === 'team' && (
+          <div>
+            <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
+              Équipe
+            </label>
+            <select
+              aria-label="Équipe à synthétiser"
+              value={selectedTeam?.id || ''}
+              onChange={(event) => setSelectedTeamId(event.target.value)}
+              className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-[5px] text-xs font-semibold"
+              disabled={teams.length === 0}
+            >
+              {teams.length === 0 ? (
+                <option value="">Aucune équipe disponible</option>
+              ) : (
+                teams.map((team) => (
+                  <option key={team.id} value={team.id}>
+                    {team.name}
+                  </option>
+                ))
+              )}
+            </select>
+          </div>
+        )}
+        {viewMode === 'individual' && (
+          <div>
+            <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
+              Hôte d’accueil
+            </label>
+            <select
+              aria-label="Hôte pour la synthèse individuelle"
+              value={selectedHost?.id || ''}
+              onChange={(event) => setSelectedHostId(event.target.value)}
+              className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-[5px] text-xs font-semibold"
+              disabled={availableIndividualHosts.length === 0}
+            >
+              {availableIndividualHosts.map((host) => (
+                <option key={host.id} value={host.id}>
+                  {host.firstNames} {host.lastName} · {host.subRole}
+                  {host.teamName ? ` · ${host.teamName}` : ''}
+                </option>
+              ))}
+            </select>
+            {availableIndividualHosts.length === 0 && (
+              <p className="text-[11px] text-slate-500 mt-1">
+                Aucun hôte individuel accessible pour votre profil.
+              </p>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Primary numeric KPI grid */}
@@ -109,6 +282,53 @@ export const DashboardStats: React.FC = () => {
         </div>
       </div>
 
+      <section className="bg-white p-5 rounded-[5px] border border-slate-300 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-bold uppercase tracking-wider text-indigo-950">
+              {viewMode === 'global'
+                ? 'Courbes globales de suivi'
+                : viewMode === 'team'
+                  ? `Courbes de l’équipe ${selectedTeam?.name || ''}`
+                  : `Courbes individuelles — ${selectedHost ? `${selectedHost.firstNames} ${selectedHost.lastName}` : ''}`}
+            </h2>
+            <p className="text-[11px] text-slate-500 mt-1">
+              Tendances agrégées par mois selon le niveau de synthèse sélectionné.
+            </p>
+          </div>
+          <select
+            aria-label="Année des courbes de suivi"
+            value={trendYear}
+            onChange={(event) => setTrendYear(event.target.value)}
+            className="px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-[5px] text-xs font-semibold"
+          >
+            <option value="ALL">Toutes les années</option>
+            {trendYears.map((year) => (
+              <option key={year} value={year}>
+                {year}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+          <AggregateLineChart
+            title="PLEF moyen (/20)"
+            points={monthlyTrends.map((month) => ({ label: month.label, value: month.averagePlef }))}
+            max={20}
+            color="#312e81"
+          />
+          <AggregateLineChart
+            title="Fréquence moyenne (contacts/mois)"
+            points={monthlyTrends.map((month) => ({
+              label: month.label,
+              value: month.averageFrequency,
+            }))}
+            max={12}
+            color="#047857"
+          />
+        </div>
+      </section>
+
       {/* Second row: Contexte d'accueil, Qualités Discipolat, Validation & PLEF */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         {/* Contextes d'accueil */}
@@ -118,7 +338,7 @@ export const DashboardStats: React.FC = () => {
           </h2>
           <div className="space-y-2 text-xs">
             {WELCOME_CONTEXT_OPTIONS.map((ctx) => {
-              const count = souls.filter((s) => s.welcomeContextType === ctx).length;
+              const count = statsSouls.filter((s) => s.welcomeContextType === ctx).length;
               return (
                 <div key={ctx} className="flex items-center justify-between">
                   <span className="text-slate-700 font-medium">{ctx}</span>
@@ -138,7 +358,7 @@ export const DashboardStats: React.FC = () => {
           </h2>
           <div className="grid grid-cols-2 gap-2 text-xs">
             {DISCIPLESHIP_QUALITIES.map((q) => {
-              const count = souls.filter(
+              const count = statsSouls.filter(
                 (s) => (s.discipolat?.quality || 'Nouveau') === q
               ).length;
               return (
@@ -204,12 +424,12 @@ export const DashboardStats: React.FC = () => {
           <h2 className="text-sm font-bold uppercase tracking-wider text-indigo-950 border-b border-slate-200 pb-2">
             Répartition par Équipe
           </h2>
-          {teams.length === 0 ? (
+          {teamsToDisplay.length === 0 ? (
             <p className="text-xs text-slate-500 italic">Aucune équipe créée.</p>
           ) : (
             <div className="space-y-2 text-xs">
-              {teams.map((t) => {
-                const c = souls.filter((s) => s.assignedTeamId === t.id).length;
+              {teamsToDisplay.map((t) => {
+                const c = statsSouls.filter((s) => s.assignedTeamId === t.id).length;
                 return (
                   <div key={t.id} className="flex items-center justify-between">
                     <span className="font-medium text-slate-800">{t.name}</span>
@@ -217,12 +437,14 @@ export const DashboardStats: React.FC = () => {
                   </div>
                 );
               })}
-              <div className="flex items-center justify-between pt-1.5 border-t border-slate-100 text-slate-500">
-                <span>Non assignées</span>
-                <strong className="font-mono tabular-nums">
-                  {souls.filter((s) => !s.assignedTeamId).length}
-                </strong>
-              </div>
+              {viewMode !== 'team' && (
+                <div className="flex items-center justify-between pt-1.5 border-t border-slate-100 text-slate-500">
+                  <span>Non assignées</span>
+                  <strong className="font-mono tabular-nums">
+                    {statsSouls.filter((s) => !s.assignedTeamId).length}
+                  </strong>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -255,7 +477,7 @@ export const DashboardStats: React.FC = () => {
           </h2>
           <div className="space-y-1.5 text-xs max-h-56 overflow-y-auto">
             {ASSEMBLEE_DEPARTMENTS.map((dep) => {
-              const count = souls.filter((s) => s.discipolat?.department === dep).length;
+              const count = statsSouls.filter((s) => s.discipolat?.department === dep).length;
               return (
                 <div key={dep} className="flex items-center justify-between">
                   <span className="text-slate-700">{dep}</span>
@@ -326,6 +548,95 @@ export const DashboardStats: React.FC = () => {
           </div>
         </div>
       </div>
+    </div>
+  );
+};
+
+const AggregateLineChart: React.FC<{
+  title: string;
+  points: { label: string; value: number | null }[];
+  max: number;
+  color: string;
+}> = ({ title, points, max, color }) => {
+  const width = 620;
+  const height = 220;
+  const padLeft = 36;
+  const padRight = 16;
+  const padTop = 18;
+  const padBottom = 30;
+  const plotWidth = width - padLeft - padRight;
+  const plotHeight = height - padTop - padBottom;
+  const getX = (index: number) =>
+    padLeft + (index / Math.max(points.length - 1, 1)) * plotWidth;
+  const getY = (value: number) => padTop + plotHeight - (value / max) * plotHeight;
+  let path = '';
+  points.forEach((point, index) => {
+    if (point.value === null) return;
+    path += `${path ? ' L' : 'M'} ${getX(index)} ${getY(point.value)}`;
+  });
+
+  return (
+    <div>
+      <h3 className="text-xs font-bold text-slate-700 mb-2">{title}</h3>
+      {points.every((point) => point.value === null) ? (
+        <div className="h-52 flex items-center justify-center bg-slate-50 border border-dashed border-slate-300 rounded-[5px] text-xs text-slate-500">
+          Aucune donnée mensuelle pour cette période.
+        </div>
+      ) : (
+        <svg
+          viewBox={`0 0 ${width} ${height}`}
+          role="img"
+          aria-label={title}
+          className="w-full h-auto bg-slate-50 border border-slate-200 rounded-[5px]"
+        >
+          {[0, max / 2, max].map((tick) => {
+            const y = getY(tick);
+            return (
+              <g key={tick}>
+                <line
+                  x1={padLeft}
+                  y1={y}
+                  x2={width - padRight}
+                  y2={y}
+                  stroke="#e2e8f0"
+                  strokeWidth="1"
+                />
+                <text
+                  x={padLeft - 7}
+                  y={y + 4}
+                  textAnchor="end"
+                  className="text-[10px] fill-slate-500 font-mono"
+                >
+                  {tick}
+                </text>
+              </g>
+            );
+          })}
+          <path d={path} fill="none" stroke={color} strokeWidth="3" />
+          {points.map((point, index) => {
+            const value = point.value;
+            return (
+              <g key={point.label}>
+                {value !== null && (
+                  <circle cx={getX(index)} cy={getY(value)} r="4" fill={color}>
+                    <title>
+                      {point.label}: {value.toFixed(1)}
+                    </title>
+                  </circle>
+                )}
+                <text
+                  x={getX(index)}
+                  y={height - 9}
+                  textAnchor="middle"
+                  className="text-[9px] fill-slate-500"
+                >
+                  {point.label}
+                </text>
+              </g>
+            );
+          })}
+        </svg>
+      )}
     </div>
   );
 };

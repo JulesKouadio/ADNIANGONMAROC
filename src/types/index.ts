@@ -9,42 +9,20 @@ export type HostSubRole =
 
 export type UserStatus = 'active' | 'suspended';
 
-export type HumanSex = 'Masculin' | 'Féminin';
-
-export interface SuspensionHistoryEntry {
-  action: 'suspended' | 'reinstated';
-  reason: string;
-  dateLong: string;
-  byName: string;
-}
-
 export interface HostUser {
   id: string;
   username: string;
-  passwordHash: string;
+  passwordHash?: string;
   mustSetPassword: boolean;
   lastName: string;
   firstNames: string;
   phone: string;
-  gender?: HumanSex;
-  birthDateShort?: string;
-  commune?: string;
-  quartier?: string;
-  gps?: string;
   location?: string;
   role: AccountRole;
   subRole: HostSubRole;
   teamId?: string;
   teamName?: string;
   status: UserStatus;
-  suspendedWithTeam?: boolean;
-  suspensionCount?: number;
-  reinstatementCount?: number;
-  lastSuspendedAt?: string;
-  lastReinstatedAt?: string;
-  lastSuspensionReason?: string;
-  lastReinstatementReason?: string;
-  suspensionHistory?: SuspensionHistoryEntry[];
   createdAt: string;
   updatedAt: string;
 }
@@ -56,13 +34,6 @@ export interface AccompanimentTeam {
   leaderName: string;
   leaderPhone?: string;
   status: UserStatus;
-  suspensionCount?: number;
-  reinstatementCount?: number;
-  lastSuspendedAt?: string;
-  lastReinstatedAt?: string;
-  lastSuspensionReason?: string;
-  lastReinstatementReason?: string;
-  suspensionHistory?: SuspensionHistoryEntry[];
   createdAt: string;
   updatedAt: string;
 }
@@ -75,8 +46,7 @@ export type WelcomeContextType =
   | "Campagne d'évangélisation"
   | "Semaine d'accentuation";
 
-export type LegacySoulGender = 'HOMME' | 'FEMME' | 'JEUNE' | 'ENFANT';
-export type SoulGender = HumanSex | LegacySoulGender;
+export type SoulGender = 'HOMME' | 'FEMME' | 'JEUNE' | 'ENFANT';
 
 export type StayDuration = 'Permanent' | 'Provisoire';
 
@@ -98,23 +68,27 @@ export type CourseProgress = 'Non' | 'En cours' | 'Validé';
 
 export type BaptismValidity = 'Invalide' | 'Valide';
 
-export interface QualityHistoryEntry {
-  fromQuality: DiscipleshipQuality | string;
-  toQuality: DiscipleshipQuality;
+export interface DiscipleshipQualityChange {
+  from: DiscipleshipQuality;
+  to: DiscipleshipQuality;
   dateShort: string;
-  reason: string;
-  byName: string;
-  createdAt: string;
+  observation?: string;
+}
+
+export interface CourseProgressChange {
+  course: 'Cours de base' | 'Catéchisme';
+  from: CourseProgress;
+  to: CourseProgress;
+  dateShort: string;
 }
 
 export interface DiscipleshipInfo {
   status: DiscipleshipStatus;
   firstContactDateLong?: string;
   quality: DiscipleshipQuality;
-  qualityDateShort?: string;
-  qualityReason?: string;
-  qualityHistory?: QualityHistoryEntry[];
+  qualityHistory?: DiscipleshipQualityChange[];
   basicCourse: CourseProgress;
+  courseHistory?: CourseProgressChange[];
   catechism: CourseProgress;
   isBaptized: boolean;
   baptismValidity?: BaptismValidity;
@@ -125,69 +99,47 @@ export interface DiscipleshipInfo {
   departmentDateShort?: string;
 }
 
-export type PhoneOwnerType = 'Personnel' | 'Tiers';
-export type ThirdPartyRelation = 'Famille' | 'Amis' | 'Connaissances';
-
-export interface DayTimeSlot {
-  day: string; // Lundi .. Dimanche
-  startTime: string; // ex: 16h00
-  endTime: string; // ex: 18h00
-}
-
-export interface AvailabilitySchedule {
-  weekSlots: DayTimeSlot[];
-  weekendSlots: DayTimeSlot[];
-}
-
 export interface NewSoul {
   id: string;
   accueilMode: AccueilMode;
   welcomeContextType: WelcomeContextType;
   welcomeMeetingDay?: string; // Mardi / Jeudi si Réunion du soir
-  receptionDate: string; // Date courte ex: Mardi 12/11/2026
+  receptionDate: string; // Date courte ex: Mardi 12/11/2026 ou DD/MM/YYYY
   gender?: SoulGender;
-  birthDateShort?: string;
-  ageBracket?: string;
   lastName: string;
   firstNames: string;
-  phoneReachable?: boolean;
-  phoneOwnerType?: PhoneOwnerType;
-  thirdPartyRelation?: ThirdPartyRelation;
   phoneNumber: string;
   normalizedPhone: string;
-  secondaryPhoneOwnerType?: PhoneOwnerType;
-  secondaryThirdPartyRelation?: ThirdPartyRelation;
-  secondaryPhoneNumber?: string;
   commune: string;
-  quartier: string; // Quartier / Secteur
-  secteur?: string; // Rétrocompatibilité anciennes fiches
+  quartier: string;
+  secteur: string;
   addressLandmark?: string; // Repère
   gps?: string;
   stayDuration?: StayDuration;
-  // Disponibilité (remplace Visite à domicile tout en restant rétrocompatible)
+  // Visite à domicile (conservée selon demande)
   canReceiveVisit?: boolean;
-  availability?: AvailabilitySchedule;
   visitDay?: string;
   visitTime?: string;
   visitRefusalReason?: string;
+  nextContactDate?: string;
   // Contexte d'arrivée (Accueil long)
   arrivalContext?: ArrivalContextType;
   arrivalSubContext?: string; // Recommandation / Sans recommandation / Annonce / Membre
   arrivalReferrerName?: string;
-  // Vie spirituelle + Observation / Requête de prière
+  // Vie spirituelle
   isChristian: boolean;
   isAssemblyMember?: boolean;
   isBaptized?: boolean;
   isActiveInDepartment?: boolean;
-  observation?: string;
   // Consentements
   consentToContact: boolean;
   consentToContactDateLong: string;
   consentToRecord: boolean;
-  // Enregistreur
+  // Enregistreur & Observation
   recordedById?: string;
   recordedByName: string;
   recordedByPhone?: string;
+  observation?: string;
   // Assignation & Etat du suivi
   assignedTeamId?: string;
   assignedTeamName?: string;
@@ -208,8 +160,6 @@ export interface NewSoul {
 
 export type ContactFrequency = '0/M' | '1/M' | '2/M' | '3/M' | '1/S' | '2/S' | '3/S';
 
-export type RexValidationStatus = 'pending' | 'approved' | 'rejected';
-
 export interface MonthlyFollowUp {
   id: string;
   soulId: string;
@@ -227,27 +177,63 @@ export interface MonthlyFollowUp {
   plefF: number; // 0 à 5
   rex?: string;
   rexDateShort?: string;
-  rexStatus?: RexValidationStatus;
-  rexValidatedById?: string;
-  rexValidatedByName?: string;
-  rexValidatedAtShort?: string;
+  rexApproval?: RexApproval;
   report?: string;
+  reportSubmittedAt?: string;
   reportUpdatedAt?: string;
+  reportEditRequest?: ReportEditRequest;
+  reportEditUnlock?: ReportEditUnlock;
   createdAt: string;
   updatedAt: string;
 }
 
-export interface CustomAlert {
+export interface RexApproval {
+  status: 'pending' | 'approved' | 'rejected';
+  submittedAt: string;
+  reviewedById?: string;
+  reviewedByName?: string;
+  reviewedAt?: string;
+}
+
+export interface ReportEditRequest {
+  requestedById: string;
+  requestedByName: string;
+  requestedAt: string;
+  reason: string;
+  status: 'pending' | 'approved' | 'rejected';
+  reviewedById?: string;
+  reviewedByName?: string;
+  reviewedAt?: string;
+  accessGrantedAt?: string;
+  accessExpiresAt?: string;
+  accessExpiresAtMillis?: number;
+}
+
+export interface ReportEditUnlock {
+  teamId: string;
+  accompagnateurId: string;
+  grantedById: string;
+  grantedByName: string;
+  grantedAt: string;
+  accessExpiresAt: string;
+  accessExpiresAtMillis: number;
+}
+
+export interface FollowUpReminder {
   id: string;
-  soulId: string;
-  soulName: string;
   hostId: string;
   hostName: string;
-  teamId?: string;
-  title: string;
-  dueDateIso: string; // YYYY-MM-DD
-  dueTime: string; // HH:mm or HHhMM
-  isDone: boolean;
+  soulId?: string;
+  soulName?: string;
+  date: string;
+  description: string;
+  recurrence?: ReminderRecurrence;
+  recurrenceDayOfMonth?: number;
+  completed: boolean;
+  completedAt?: string;
+  lastCompletedAt?: string;
   createdAt: string;
   updatedAt: string;
 }
+
+export type ReminderRecurrence = 'none' | 'daily' | 'weekly' | 'monthly';

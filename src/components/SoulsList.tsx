@@ -19,29 +19,13 @@ import { NewSoul } from '../types';
 import { SoulDetailModal } from './SoulDetailModal';
 import { CLOSURE_REASONS } from '../data/churchConstants';
 import { getCommunes } from '../data/abidjanSectors';
-import { isGeneratedNoPhone } from '../utils/crypto';
+import { canOpenFollowUp } from '../utils/followUpPermissions';
 
 interface SoulsListProps {
   onNavigateToRegister: () => void;
   onEditSoul: (soul: NewSoul) => void;
   onOpenFollowUpForSoul: (soul: NewSoul) => void;
 }
-
-const formatAvailabilitySummary = (soul: NewSoul): string => {
-  if (soul.canReceiveVisit === undefined) return '-';
-  if (soul.canReceiveVisit === false) return 'Indisponible';
-  const slots = [
-    ...(soul.availability?.weekSlots || []),
-    ...(soul.availability?.weekendSlots || []),
-  ];
-  if (slots.length > 0) {
-    return slots.map((s) => `${s.day} ${s.startTime}-${s.endTime}`).join(' · ');
-  }
-  if (soul.visitDay) {
-    return `${soul.visitDay}${soul.visitTime ? ` ${soul.visitTime}` : ''}`;
-  }
-  return 'Oui';
-};
 
 export const SoulsList: React.FC<SoulsListProps> = ({
   onNavigateToRegister,
@@ -74,18 +58,17 @@ export const SoulsList: React.FC<SoulsListProps> = ({
   const [selectedSoul, setSelectedSoul] = useState<NewSoul | null>(null);
   const [soulToDelete, setSoulToDelete] = useState<NewSoul | null>(null);
   const [soulToClose, setSoulToClose] = useState<NewSoul | null>(null);
-  const [closureReason, setClosureReason] = useState<string>(CLOSURE_REASONS[0]);
+  const [closureReason, setClosureReason] = useState<string>('');
   const [closureReasonOther, setClosureReasonOther] = useState<string>('');
   const [actionError, setActionError] = useState<string | null>(null);
 
   const isResponsable = currentHost?.role === 'Responsable';
   const isChefEquipe = currentHost?.role === "Chef d'équipe";
-  const isInvite = currentHost?.role === 'Invité';
 
-  // Active teams & active non-Invité hosts for assignments
+  // Active teams & active hosts for assignments
   const activeTeams = useMemo(() => teams.filter((t) => t.status === 'active'), [teams]);
-  const activeAssignableHosts = useMemo(
-    () => hosts.filter((h) => h.status === 'active' && h.role !== 'Invité'),
+  const activeHosts = useMemo(
+    () => hosts.filter((h) => h.status === 'active' && h.subRole !== 'Invité'),
     [hosts]
   );
 
@@ -98,11 +81,9 @@ export const SoulsList: React.FC<SoulsListProps> = ({
         soul.lastName.toLowerCase().includes(q) ||
         soul.firstNames.toLowerCase().includes(q) ||
         soul.phoneNumber.includes(q) ||
-        (soul.secondaryPhoneNumber && soul.secondaryPhoneNumber.includes(q)) ||
         soul.commune.toLowerCase().includes(q) ||
         soul.quartier.toLowerCase().includes(q) ||
-        (soul.secteur || '').toLowerCase().includes(q) ||
-        (soul.ageBracket || '').toLowerCase().includes(q) ||
+        soul.secteur.toLowerCase().includes(q) ||
         (soul.addressLandmark && soul.addressLandmark.toLowerCase().includes(q)) ||
         (soul.assignedTeamName && soul.assignedTeamName.toLowerCase().includes(q)) ||
         (soul.assignedAccompagnateurName &&
@@ -158,7 +139,7 @@ export const SoulsList: React.FC<SoulsListProps> = ({
     try {
       await closeSoulFollowUp(soulToClose.id, closureReason, closureReasonOther);
       setSoulToClose(null);
-      setClosureReason(CLOSURE_REASONS[0]);
+      setClosureReason('');
       setClosureReasonOther('');
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Erreur lors de la fermeture.');
@@ -178,18 +159,22 @@ export const SoulsList: React.FC<SoulsListProps> = ({
 
   const getAssignableHostsForSoul = (soul: NewSoul) => {
     if (isResponsable) {
+      // Responsable can assign to himself or to any active host (optionally prioritized by team)
       if (soul.assignedTeamId) {
-        return activeAssignableHosts.filter(
+        return activeHosts.filter(
           (h) => h.teamId === soul.assignedTeamId || h.id === currentHost?.id || h.role === 'Responsable'
         );
       }
-      return activeAssignableHosts;
+      return activeHosts;
     }
     if (isChefEquipe && currentHost) {
-      return activeAssignableHosts.filter(
+      // Chef d'équipe can assign ONLY to an Accompagnateur of his team or to himself
+      return activeHosts.filter(
         (h) =>
           h.id === currentHost.id ||
-          (currentHost.teamId && h.teamId === currentHost.teamId && h.role === 'Accompagnateur')
+          (currentHost.teamId &&
+            h.teamId === currentHost.teamId &&
+            (h.role === 'Responsable' || h.role === 'Accompagnateur'))
       );
     }
     return [];
@@ -220,9 +205,7 @@ export const SoulsList: React.FC<SoulsListProps> = ({
             Registre des Âmes, Assignation & Ouverture de Suivi
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            {isInvite
-              ? "Consultez le registre des âmes et complétez les fiches en Accueil Long."
-              : "Consultez toutes les fiches enregistrées, complétez les accueils express, assignez aux équipes/accompagnateurs et gérez l'ouverture du suivi."}
+            Consultez toutes les fiches enregistrées, complétez les accueils express, assignez aux équipes/accompagnateurs et gérez l'ouverture du suivi.
           </p>
         </div>
 
@@ -250,7 +233,7 @@ export const SoulsList: React.FC<SoulsListProps> = ({
             </button>
           </div>
 
-          {!isInvite && filteredSouls.length > 0 && (
+          {filteredSouls.length > 0 && (
             <button
               type="button"
               onClick={() => exportSoulsToCsv(filteredSouls)}
@@ -293,7 +276,7 @@ export const SoulsList: React.FC<SoulsListProps> = ({
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Rechercher nom, téléphone, quartier/secteur, repère..."
+              placeholder="Rechercher nom, téléphone, quartier, repère, accompagnateur..."
               className="w-full pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-300 rounded-[5px] text-xs outline-none focus:bg-white focus:border-indigo-700"
             />
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2 pointer-events-none" />
@@ -397,11 +380,11 @@ export const SoulsList: React.FC<SoulsListProps> = ({
                   <th className="py-2.5 px-3 border-r border-slate-300 whitespace-nowrap">Date Réception</th>
                   <th className="py-2.5 px-3 border-r border-slate-300 whitespace-nowrap">Contexte</th>
                   <th className="py-2.5 px-3 border-r border-slate-300 whitespace-nowrap">Mode</th>
-                  <th className="py-2.5 px-3 border-r border-slate-300 whitespace-nowrap">Nom & Prénoms / Sexe</th>
+                  <th className="py-2.5 px-3 border-r border-slate-300 whitespace-nowrap">Nom & Prénoms</th>
                   <th className="py-2.5 px-3 border-r border-slate-300 whitespace-nowrap">Téléphone</th>
-                  <th className="py-2.5 px-3 border-r border-slate-300 whitespace-nowrap">Commune · Quartier/Secteur</th>
+                  <th className="py-2.5 px-3 border-r border-slate-300 whitespace-nowrap">Commune / Quartier / Secteur</th>
                   <th className="py-2.5 px-3 border-r border-slate-300 whitespace-nowrap">Repère</th>
-                  <th className="py-2.5 px-3 border-r border-slate-300 whitespace-nowrap">Disponibilité</th>
+                  <th className="py-2.5 px-3 border-r border-slate-300 whitespace-nowrap">Visite</th>
                   <th className="py-2.5 px-3 border-r border-slate-300 whitespace-nowrap">Vie Spirituelle</th>
                   <th className="py-2.5 px-3 border-r border-slate-300 whitespace-nowrap">Équipe d'accompagnement</th>
                   <th className="py-2.5 px-3 border-r border-slate-300 whitespace-nowrap">Accompagnateur</th>
@@ -418,12 +401,10 @@ export const SoulsList: React.FC<SoulsListProps> = ({
                   const assignableHosts = getAssignableHostsForSoul(soul);
                   const chefCanAssign = canChefAssignThisSoul(soul);
                   const canSeeFollowUpShortcut =
-                    !isInvite &&
                     soul.followUpState === 'ouvert' &&
                     (isResponsable ||
                       (isChefEquipe && soul.assignedTeamId === currentHost?.teamId) ||
                       soul.assignedAccompagnateurId === currentHost?.id);
-                  const noPhone = soul.phoneReachable === false || isGeneratedNoPhone(soul.phoneNumber);
 
                   return (
                     <tr key={soul.id} className="hover:bg-slate-50 transition-colors">
@@ -445,37 +426,14 @@ export const SoulsList: React.FC<SoulsListProps> = ({
                         )}
                       </td>
                       <td className="py-2.5 px-3 border-r border-slate-200 whitespace-nowrap">
-                        <div>
-                          <span className="font-bold text-slate-900 uppercase">{soul.lastName}</span>{' '}
-                          <span className="text-slate-800">{soul.firstNames}</span>
-                        </div>
-                        {(soul.gender || soul.ageBracket) && (
-                          <div className="text-[10px] text-slate-500">
-                            {soul.gender || ''}
-                            {soul.ageBracket ? ` · ${soul.ageBracket}` : ''}
-                          </div>
-                        )}
+                        <span className="font-bold text-slate-900 uppercase">{soul.lastName}</span>{' '}
+                        <span className="text-slate-800 capitalize">{soul.firstNames}</span>
                       </td>
-                      <td className="py-2.5 px-3 border-r border-slate-200 whitespace-nowrap">
-                        <div className="font-mono font-bold text-indigo-950 tabular-nums">
-                          {soul.phoneNumber}
-                        </div>
-                        <div className="text-[10px] text-slate-500">
-                          {noPhone
-                            ? 'Provisoire (Injoignable)'
-                            : soul.phoneOwnerType === 'Tiers'
-                            ? `Tiers (${soul.thirdPartyRelation || 'Proche'})`
-                            : 'Personnel'}
-                        </div>
-                        {soul.secondaryPhoneNumber && (
-                          <div className="text-[10px] font-mono text-slate-600">
-                            +2: {soul.secondaryPhoneNumber}
-                          </div>
-                        )}
+                      <td className="py-2.5 px-3 border-r border-slate-200 whitespace-nowrap font-mono font-bold text-indigo-950 tabular-nums">
+                        {soul.phoneNumber}
                       </td>
                       <td className="py-2.5 px-3 border-r border-slate-200 whitespace-nowrap text-slate-700">
-                        {soul.commune} · {soul.quartier}
-                        {soul.secteur ? ` (${soul.secteur})` : ''}
+                        {soul.commune} · {soul.quartier} · {soul.secteur}
                       </td>
                       <td
                         className="py-2.5 px-3 border-r border-slate-200 max-w-[180px] truncate text-slate-700"
@@ -483,11 +441,12 @@ export const SoulsList: React.FC<SoulsListProps> = ({
                       >
                         {soul.addressLandmark || '-'}
                       </td>
-                      <td
-                        className="py-2.5 px-3 border-r border-slate-200 max-w-[200px] truncate text-slate-700"
-                        title={formatAvailabilitySummary(soul)}
-                      >
-                        {formatAvailabilitySummary(soul)}
+                      <td className="py-2.5 px-3 border-r border-slate-200 whitespace-nowrap text-slate-700">
+                        {soul.canReceiveVisit === undefined
+                          ? '-'
+                          : soul.canReceiveVisit
+                          ? `Oui (${soul.visitDay || '-'} ${soul.visitTime || ''})`
+                          : `Non`}
                       </td>
                       <td className="py-2.5 px-3 border-r border-slate-200 whitespace-nowrap text-slate-700">
                         {soul.isChristian ? 'Chrétien' : 'Non chrétien'}
@@ -538,13 +497,13 @@ export const SoulsList: React.FC<SoulsListProps> = ({
                         )}
                       </td>
 
-                      {/* État Suivi (Ouvrir / Fermer réservé au Responsable) */}
+                      {/* Ouverture selon l’affectation; fermeture réservée au Responsable */}
                       <td className="py-2.5 px-3 border-r border-slate-200 whitespace-nowrap">
                         <div className="flex items-center space-x-2">
                           {renderStateText(soul.followUpState)}
-                          {isResponsable && (
+                          {(canOpenFollowUp(currentHost, soul) || isResponsable) && (
                             <div className="flex items-center space-x-1">
-                              {soul.followUpState !== 'ouvert' && (
+                              {canOpenFollowUp(currentHost, soul) && soul.followUpState !== 'ouvert' && (
                                 <button
                                   type="button"
                                   onClick={() => handleOpenFollowUp(soul)}
@@ -555,11 +514,13 @@ export const SoulsList: React.FC<SoulsListProps> = ({
                                   <span>Ouvrir</span>
                                 </button>
                               )}
-                              {soul.followUpState !== 'ferme' && (
+                              {isResponsable && soul.followUpState !== 'ferme' && (
                                 <button
                                   type="button"
                                   onClick={() => {
                                     setActionError(null);
+                                    setClosureReason('');
+                                    setClosureReasonOther('');
                                     setSoulToClose(soul);
                                   }}
                                   title="Fermer le suivi"
@@ -586,26 +547,22 @@ export const SoulsList: React.FC<SoulsListProps> = ({
                       {/* Actions */}
                       <td className="py-2.5 px-3 whitespace-nowrap bg-white text-center sticky right-0 z-10 border-l border-slate-200">
                         <div className="flex items-center justify-center space-x-1">
-                          {!noPhone && (
-                            <>
-                              <a
-                                href={`tel:${soul.phoneNumber}`}
-                                title="Appeler"
-                                className="p-1 text-slate-600 hover:text-indigo-900 rounded-[5px] hover:bg-slate-100"
-                              >
-                                <Phone className="w-3.5 h-3.5" />
-                              </a>
-                              <a
-                                href={`https://wa.me/${cleanPhone(soul.phoneNumber)}`}
-                                target="_blank"
-                                rel="noreferrer"
-                                title="WhatsApp"
-                                className="p-1 text-emerald-700 hover:bg-emerald-50 rounded-[5px]"
-                              >
-                                <Send className="w-3.5 h-3.5" />
-                              </a>
-                            </>
-                          )}
+                          <a
+                            href={`tel:${soul.phoneNumber}`}
+                            title="Appeler"
+                            className="p-1 text-slate-600 hover:text-indigo-900 rounded-[5px] hover:bg-slate-100"
+                          >
+                            <Phone className="w-3.5 h-3.5" />
+                          </a>
+                          <a
+                            href={`https://wa.me/${cleanPhone(soul.phoneNumber)}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            title="WhatsApp"
+                            className="p-1 text-emerald-700 hover:bg-emerald-50 rounded-[5px]"
+                          >
+                            <Send className="w-3.5 h-3.5" />
+                          </a>
                           <button
                             type="button"
                             onClick={() => setSelectedSoul(soul)}
@@ -657,73 +614,82 @@ export const SoulsList: React.FC<SoulsListProps> = ({
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-          {filteredSouls.map((soul) => {
-            const canSeeFollowUpShortcut =
-              !isInvite &&
-              soul.followUpState === 'ouvert' &&
-              (isResponsable ||
-                (isChefEquipe && soul.assignedTeamId === currentHost?.teamId) ||
-                soul.assignedAccompagnateurId === currentHost?.id);
+          {filteredSouls.map((soul) => (
+            <div
+              key={soul.id}
+              className="bg-white rounded-[5px] border border-slate-300 p-4 shadow-2xs flex flex-col justify-between"
+            >
+              <div>
+                <div className="flex items-center justify-between text-[11px] text-slate-500 mb-1.5">
+                  <span className="font-mono">{soul.receptionDate}</span>
+                  <span>
+                    {soul.accueilMode === 'express' ? 'Express (Partiel)' : 'Long'} ·{' '}
+                    {renderStateText(soul.followUpState)}
+                  </span>
+                </div>
+                <h3 className="text-base font-bold text-slate-900 uppercase">
+                  {soul.lastName}{' '}
+                  <span className="capitalize font-medium text-slate-700">{soul.firstNames}</span>
+                </h3>
+                <div className="text-xs font-mono font-bold text-indigo-950 mt-0.5">
+                  {soul.phoneNumber}
+                </div>
+                <div className="mt-2 text-xs text-slate-700 space-y-1">
+                  <div>
+                    Localisation :{' '}
+                    <strong>
+                      {soul.commune} · {soul.quartier} · {soul.secteur}
+                    </strong>
+                  </div>
+                  <div>Repère : {soul.addressLandmark || '-'}</div>
+                  <div>Équipe : {soul.assignedTeamName || 'Non assignée'}</div>
+                  <div>Accompagnateur : {soul.assignedAccompagnateurName || 'Non assigné'}</div>
+                </div>
+              </div>
 
-            return (
-              <div
-                key={soul.id}
-                className="bg-white rounded-[5px] border border-slate-300 p-4 shadow-2xs flex flex-col justify-between"
-              >
-                <div>
-                  <div className="flex items-center justify-between text-[11px] text-slate-500 mb-1.5">
-                    <span className="font-mono">{soul.receptionDate}</span>
-                    <span>
-                      {soul.accueilMode === 'express' ? 'Express (Partiel)' : 'Long'} ·{' '}
-                      {renderStateText(soul.followUpState)}
-                    </span>
-                  </div>
-                  <h3 className="text-base font-bold text-slate-900 uppercase">
-                    {soul.lastName}{' '}
-                    <span className="font-medium text-slate-700 normal-case">{soul.firstNames}</span>
-                  </h3>
-                  {(soul.gender || soul.ageBracket) && (
-                    <div className="text-[11px] text-slate-500">
-                      {soul.gender || ''}
-                      {soul.ageBracket ? ` · ${soul.ageBracket}` : ''}
-                    </div>
-                  )}
-                  <div className="text-xs font-mono font-bold text-indigo-950 mt-1">
-                    {soul.phoneNumber}
-                  </div>
-                  <div className="mt-2 text-xs text-slate-700 space-y-1">
-                    <div>
-                      Localisation :{' '}
-                      <strong>
-                        {soul.commune} · {soul.quartier}
-                      </strong>
-                    </div>
-                    <div>Repère : {soul.addressLandmark || '-'}</div>
-                    <div>Disponibilité : {formatAvailabilitySummary(soul)}</div>
-                    <div>Équipe : {soul.assignedTeamName || 'Non assignée'}</div>
-                    <div>Accompagnateur : {soul.assignedAccompagnateurName || 'Non assigné'}</div>
-                  </div>
+              <div className="mt-3 pt-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center space-x-1">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSoul(soul)}
+                    className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-[5px] text-xs font-bold"
+                  >
+                    Détails
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onEditSoul(soul)}
+                    className="px-2.5 py-1 bg-amber-100 hover:bg-amber-200 text-amber-950 rounded-[5px] text-xs font-bold"
+                  >
+                    {soul.accueilMode === 'express' ? 'Compléter' : 'Modifier'}
+                  </button>
                 </div>
 
-                <div className="mt-3 pt-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center space-x-1">
+                <div className="flex items-center gap-1">
+                  {canOpenFollowUp(currentHost, soul) && soul.followUpState !== 'ouvert' && (
                     <button
                       type="button"
-                      onClick={() => setSelectedSoul(soul)}
-                      className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-[5px] text-xs font-bold"
+                      onClick={() => handleOpenFollowUp(soul)}
+                      className="px-2.5 py-1 bg-emerald-700 hover:bg-emerald-800 text-white rounded-[5px] text-xs font-bold"
                     >
-                      Détails
+                      Ouvrir
                     </button>
+                  )}
+                  {isResponsable && soul.followUpState !== 'ferme' && (
                     <button
                       type="button"
-                      onClick={() => onEditSoul(soul)}
-                      className="px-2.5 py-1 bg-amber-100 hover:bg-amber-200 text-amber-950 rounded-[5px] text-xs font-bold"
+                      onClick={() => {
+                        setActionError(null);
+                        setClosureReason('');
+                        setClosureReasonOther('');
+                        setSoulToClose(soul);
+                      }}
+                      className="px-2.5 py-1 bg-rose-700 hover:bg-rose-800 text-white rounded-[5px] text-xs font-bold"
                     >
-                      {soul.accueilMode === 'express' ? 'Compléter' : 'Modifier'}
+                      Fermer
                     </button>
-                  </div>
-
-                  {canSeeFollowUpShortcut && (
+                  )}
+                  {soul.followUpState === 'ouvert' && (
                     <button
                       type="button"
                       onClick={() => onOpenFollowUpForSoul(soul)}
@@ -734,8 +700,8 @@ export const SoulsList: React.FC<SoulsListProps> = ({
                   )}
                 </div>
               </div>
-            );
-          })}
+            </div>
+          ))}
         </div>
       )}
 
@@ -787,7 +753,8 @@ export const SoulsList: React.FC<SoulsListProps> = ({
             ) : (
               <form onSubmit={handleConfirmCloseFollowUp} className="space-y-3">
                 <p className="text-xs text-slate-600">
-                  La clôture désactivera le tableau de bord de suivi pour cette âme.
+                  Cette action clôt le suivi actuellement ouvert, pas le parcours de discipolat.
+                  Le passage à la qualité « Intégré » n’est pas un motif de fermeture.
                 </p>
 
                 <div>
@@ -795,10 +762,12 @@ export const SoulsList: React.FC<SoulsListProps> = ({
                     Motif de fermeture <span className="text-rose-600">*</span>
                   </label>
                   <select
+                    required
                     value={closureReason}
                     onChange={(e) => setClosureReason(e.target.value)}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-[5px] text-xs font-semibold text-slate-900"
                   >
+                    <option value="">— Sélectionner un motif —</option>
                     {CLOSURE_REASONS.map((r) => (
                       <option key={r} value={r}>
                         {r}

@@ -11,25 +11,12 @@
         "lastName": { "type": "string", "maxLength": 100 },
         "firstNames": { "type": "string", "maxLength": 150 },
         "phone": { "type": "string", "maxLength": 30 },
-        "gender": { "type": "string", "enum": ["Masculin", "Féminin"] },
-        "birthDateShort": { "type": "string", "maxLength": 50 },
-        "commune": { "type": "string", "maxLength": 100 },
-        "quartier": { "type": "string", "maxLength": 100 },
-        "gps": { "type": "string", "maxLength": 120 },
-        "location": { "type": "string", "maxLength": 200 },
+        "location": { "type": "string", "maxLength": 150 },
         "role": { "type": "string", "enum": ["Responsable", "Chef d'équipe", "Accompagnateur", "Invité"] },
         "subRole": { "type": "string", "enum": ["Responsable principal", "Responsable adjoint", "Chef d'équipe", "Accompagnateur", "Invité"] },
         "teamId": { "type": "string", "maxLength": 128 },
         "teamName": { "type": "string", "maxLength": 100 },
         "status": { "type": "string", "enum": ["active", "suspended"] },
-        "suspendedWithTeam": { "type": "boolean" },
-        "suspensionCount": { "type": "number" },
-        "reinstatementCount": { "type": "number" },
-        "lastSuspendedAt": { "type": "string", "maxLength": 60 },
-        "lastReinstatedAt": { "type": "string", "maxLength": 60 },
-        "lastSuspensionReason": { "type": "string", "maxLength": 500 },
-        "lastReinstatementReason": { "type": "string", "maxLength": 500 },
-        "suspensionHistory": { "type": "array" },
         "createdAt": { "type": "string", "maxLength": 50 },
         "updatedAt": { "type": "string", "maxLength": 50 }
       },
@@ -57,13 +44,6 @@
         "leaderName": { "type": "string", "maxLength": 200 },
         "leaderPhone": { "type": "string", "maxLength": 30 },
         "status": { "type": "string", "enum": ["active", "suspended"] },
-        "suspensionCount": { "type": "number" },
-        "reinstatementCount": { "type": "number" },
-        "lastSuspendedAt": { "type": "string", "maxLength": 60 },
-        "lastReinstatedAt": { "type": "string", "maxLength": 60 },
-        "lastSuspensionReason": { "type": "string", "maxLength": 500 },
-        "lastReinstatementReason": { "type": "string", "maxLength": 500 },
-        "suspensionHistory": { "type": "array" },
         "createdAt": { "type": "string", "maxLength": 50 },
         "updatedAt": { "type": "string", "maxLength": 50 }
       },
@@ -85,19 +65,11 @@
         "welcomeContextType": { "type": "string", "enum": ["Culte", "Réunion du soir", "Campagne d'évangélisation", "Semaine d'accentuation"] },
         "welcomeMeetingDay": { "type": "string", "maxLength": 30 },
         "receptionDate": { "type": "string", "maxLength": 40 },
-        "gender": { "type": "string", "enum": ["Masculin", "Féminin", "HOMME", "FEMME", "JEUNE", "ENFANT"] },
-        "birthDateShort": { "type": "string", "maxLength": 50 },
-        "ageBracket": { "type": "string", "maxLength": 60 },
+        "gender": { "type": "string", "enum": ["HOMME", "FEMME", "JEUNE", "ENFANT"] },
         "lastName": { "type": "string", "maxLength": 100 },
         "firstNames": { "type": "string", "maxLength": 150 },
-        "phoneReachable": { "type": "boolean" },
-        "phoneOwnerType": { "type": "string", "enum": ["Personnel", "Tiers"] },
-        "thirdPartyRelation": { "type": "string", "enum": ["Famille", "Amis", "Connaissances"] },
         "phoneNumber": { "type": "string", "maxLength": 30 },
         "normalizedPhone": { "type": "string", "maxLength": 30 },
-        "secondaryPhoneOwnerType": { "type": "string", "enum": ["Personnel", "Tiers"] },
-        "secondaryThirdPartyRelation": { "type": "string", "enum": ["Famille", "Amis", "Connaissances"] },
-        "secondaryPhoneNumber": { "type": "string", "maxLength": 30 },
         "commune": { "type": "string", "maxLength": 100 },
         "quartier": { "type": "string", "maxLength": 100 },
         "secteur": { "type": "string", "maxLength": 100 },
@@ -105,10 +77,10 @@
         "gps": { "type": "string", "maxLength": 120 },
         "stayDuration": { "type": "string", "maxLength": 30 },
         "canReceiveVisit": { "type": "boolean" },
-        "availability": { "type": "object" },
-        "visitDay": { "type": "string", "maxLength": 100 },
-        "visitTime": { "type": "string", "maxLength": 100 },
+        "visitDay": { "type": "string", "maxLength": 50 },
+        "visitTime": { "type": "string", "maxLength": 50 },
         "visitRefusalReason": { "type": "string", "maxLength": 300 },
+        "nextContactDate": { "type": "string", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
         "arrivalContext": { "type": "string", "maxLength": 50 },
         "arrivalSubContext": { "type": "string", "maxLength": 80 },
         "arrivalReferrerName": { "type": "string", "maxLength": 150 },
@@ -148,6 +120,7 @@
         "normalizedPhone",
         "commune",
         "quartier",
+        "secteur",
         "isChristian",
         "consentToContact",
         "consentToContactDateLong",
@@ -157,6 +130,19 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "RexApproval": {
+      "title": "RexApproval",
+      "description": "Statut de validation d'un retour d'expérience",
+      "type": "object",
+      "properties": {
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "submittedAt": { "type": "string", "maxLength": 50 },
+        "reviewedById": { "type": "string", "maxLength": 128 },
+        "reviewedByName": { "type": "string", "maxLength": 200 },
+        "reviewedAt": { "type": "string", "maxLength": 50 }
+      },
+      "required": ["status", "submittedAt"]
     },
     "MonthlyFollowUp": {
       "title": "MonthlyFollowUp",
@@ -178,12 +164,11 @@
         "plefF": { "type": "number" },
         "rex": { "type": "string", "maxLength": 1500 },
         "rexDateShort": { "type": "string", "maxLength": 50 },
-        "rexStatus": { "type": "string", "enum": ["pending", "approved", "rejected"] },
-        "rexValidatedById": { "type": "string", "maxLength": 128 },
-        "rexValidatedByName": { "type": "string", "maxLength": 200 },
-        "rexValidatedAtShort": { "type": "string", "maxLength": 50 },
+        "rexApproval": { "$ref": "#/entities/RexApproval" },
         "report": { "type": "string", "maxLength": 2500 },
+        "reportSubmittedAt": { "type": "string", "maxLength": 50 },
         "reportUpdatedAt": { "type": "string", "maxLength": 50 },
+        "reportEditRequest": { "$ref": "#/entities/ReportEditRequest" },
         "createdAt": { "type": "string", "maxLength": 50 },
         "updatedAt": { "type": "string", "maxLength": 50 }
       },
@@ -203,32 +188,47 @@
         "updatedAt"
       ]
     },
-    "CustomAlert": {
-      "title": "CustomAlert",
-      "description": "Alarme / alerte libre définie par un accompagnateur pour une âme",
+    "ReportEditRequest": {
+      "title": "ReportEditRequest",
+      "description": "Demande de modification tardive d'un rapport mensuel",
       "type": "object",
       "properties": {
-        "soulId": { "type": "string", "maxLength": 128 },
-        "soulName": { "type": "string", "maxLength": 200 },
+        "requestedById": { "type": "string", "maxLength": 128 },
+        "requestedByName": { "type": "string", "maxLength": 200 },
+        "requestedAt": { "type": "string", "maxLength": 50 },
+        "reason": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "reviewedById": { "type": "string", "maxLength": 128 },
+        "reviewedByName": { "type": "string", "maxLength": 200 },
+        "reviewedAt": { "type": "string", "maxLength": 50 },
+        "accessGrantedAt": { "type": "string", "maxLength": 50 },
+        "accessExpiresAt": { "type": "string", "maxLength": 50 }
+      },
+      "required": ["requestedById", "requestedByName", "requestedAt", "reason", "status"]
+    },
+    "FollowUpReminder": {
+      "title": "FollowUpReminder",
+      "description": "Alerte libre datée d'un accompagnateur, éventuellement associée à une âme",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
         "hostId": { "type": "string", "maxLength": 128 },
         "hostName": { "type": "string", "maxLength": 200 },
-        "teamId": { "type": "string", "maxLength": 128 },
-        "title": { "type": "string", "maxLength": 250 },
-        "dueDateIso": { "type": "string", "maxLength": 20 },
-        "dueTime": { "type": "string", "maxLength": 20 },
-        "isDone": { "type": "boolean" },
+        "soulId": { "type": "string", "maxLength": 128 },
+        "soulName": { "type": "string", "maxLength": 200 },
+        "date": { "type": "string", "format": "date" },
+        "description": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "completed": { "type": "boolean" },
+        "completedAt": { "type": "string", "maxLength": 50 },
         "createdAt": { "type": "string", "maxLength": 50 },
         "updatedAt": { "type": "string", "maxLength": 50 }
       },
       "required": [
-        "soulId",
-        "soulName",
         "hostId",
         "hostName",
-        "title",
-        "dueDateIso",
-        "dueTime",
-        "isDone",
+        "date",
+        "description",
+        "completed",
         "createdAt",
         "updatedAt"
       ]
@@ -237,7 +237,7 @@
   "firestore": {
     "/hosts/{hostId}": {
       "schema": { "$ref": "#/entities/HostUser" },
-      "description": "Hôtes d'accueil, chefs d'équipe, responsables et invités"
+      "description": "Hôtes d'accueil, chefs d'équipe et responsables"
     },
     "/teams/{teamId}": {
       "schema": { "$ref": "#/entities/AccompanimentTeam" },
@@ -251,9 +251,9 @@
       "schema": { "$ref": "#/entities/MonthlyFollowUp" },
       "description": "Suivi mensuel PLEF, REX et Rapports"
     },
-    "/alerts/{alertId}": {
-      "schema": { "$ref": "#/entities/CustomAlert" },
-      "description": "Alertes libres et rappels personnalisés de suivi"
+    "/followUpReminders/{reminderId}": {
+      "schema": { "$ref": "#/entities/FollowUpReminder" },
+      "description": "Alertes libres de relance"
     }
   }
 }

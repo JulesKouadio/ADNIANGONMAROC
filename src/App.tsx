@@ -58,7 +58,12 @@ function AppContent() {
   // Direct user to appropriate initial workspace based on role on sign-in
   useEffect(() => {
     if (!currentHost) return;
-    if (currentHost.role === 'Responsable' || currentHost.role === 'Invité') {
+    if (currentHost.subRole === 'Invité') {
+      setEditingSoul(null);
+      setActiveTab('register');
+      return;
+    }
+    if (currentHost.role === 'Responsable') {
       setActiveTab('souls');
     } else if (currentHost.role === "Chef d'équipe") {
       setActiveTab('followup');
@@ -71,7 +76,8 @@ function AppContent() {
     return <LoginScreen />;
   }
 
-  const isGuest = currentHost.role === 'Invité';
+  const activeView =
+    currentHost.subRole === 'Invité' && activeTab !== 'stats' ? 'register' : activeTab;
 
   const handleOpenEditSoul = (soul: NewSoul) => {
     setEditingSoul(soul);
@@ -79,7 +85,6 @@ function AppContent() {
   };
 
   const handleOpenFollowUpForSoul = (soul: NewSoul) => {
-    if (isGuest) return;
     setFocusedFollowUpSoulId(soul.id);
     setActiveTab('followup');
   };
@@ -87,17 +92,13 @@ function AppContent() {
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-800">
       <Navbar
-        activeTab={activeTab}
+        activeTab={activeView}
         setActiveTab={(tab) => {
+          if (currentHost.subRole === 'Invité' && tab !== 'register' && tab !== 'stats') return;
           if (tab !== 'register') {
             setEditingSoul(null);
           }
           setActiveTab(tab);
-        }}
-        onOpenFollowUpSoul={(soulId) => {
-          if (isGuest) return;
-          setFocusedFollowUpSoulId(soulId);
-          setActiveTab('followup');
         }}
       />
 
@@ -113,12 +114,12 @@ function AppContent() {
       )}
 
       <main className="flex-1 pb-12">
-        {activeTab === 'register' && (
+        {activeView === 'register' && (
           <SoulRegistrationForm
             editingSoul={editingSoul}
             onCancelEdit={() => {
               setEditingSoul(null);
-              setActiveTab('souls');
+              setActiveTab(currentHost.subRole === 'Invité' ? 'register' : 'souls');
             }}
             onSelectExistingSoulToEdit={(existingSoul) => {
               setEditingSoul(existingSoul);
@@ -130,7 +131,7 @@ function AppContent() {
           />
         )}
 
-        {activeTab === 'souls' && (
+        {activeView === 'souls' && (
           <SoulsList
             onNavigateToRegister={() => {
               setEditingSoul(null);
@@ -141,20 +142,20 @@ function AppContent() {
           />
         )}
 
-        {activeTab === 'followup' && !isGuest && (
+        {activeView === 'followup' && (
           <FollowUpWorkspace initialSoulId={focusedFollowUpSoulId} />
         )}
 
-        {activeTab === 'rex' && <RexView />}
+        {activeView === 'rex' && <RexView />}
 
-        {activeTab === 'reports' && !isGuest && <ReportsView />}
+        {activeView === 'reports' && <ReportsView />}
 
-        {activeTab === 'teams' &&
+        {activeView === 'teams' &&
           (currentHost.role === 'Responsable' || currentHost.role === "Chef d'équipe") && (
             <TeamsAndHostsManager />
           )}
 
-        {activeTab === 'stats' && <DashboardStats />}
+        {activeView === 'stats' && <DashboardStats />}
       </main>
 
       <footer className="bg-white border-t border-slate-200 py-4 px-4 sm:px-6 lg:px-8 text-center text-xs text-slate-500 print:hidden">
