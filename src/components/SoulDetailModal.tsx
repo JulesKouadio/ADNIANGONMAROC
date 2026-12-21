@@ -19,7 +19,7 @@ export const SoulDetailModal: React.FC<SoulDetailModalProps> = ({
 }) => {
   const { currentHost } = useChurch();
   const cleanPhone = (phone: string) => phone.replace(/[^0-9+]/g, '');
-  const noPhone = soul.phoneReachable === false || isGeneratedNoPhone(soul.phoneNumber);
+  const noPhone = isGeneratedNoPhone(soul.phoneNumber);
 
   const canAccessFollowUp =
     currentHost &&
@@ -35,9 +35,6 @@ export const SoulDetailModal: React.FC<SoulDetailModalProps> = ({
       : soul.followUpState === 'ferme'
       ? 'Suivi Fermé'
       : 'En attente de décision';
-
-  const weekSlots = soul.availability?.weekSlots || [];
-  const weekendSlots = soul.availability?.weekendSlots || [];
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 overflow-y-auto backdrop-blur-2xs">
@@ -87,32 +84,13 @@ export const SoulDetailModal: React.FC<SoulDetailModalProps> = ({
                   <span className="text-xs font-bold text-indigo-900 ml-1">({soul.gender})</span>
                 ) : null}
               </h3>
-              {(soul.birthDateShort || soul.ageBracket) && (
-                <div className="text-xs text-slate-600 mt-0.5">
-                  {soul.birthDateShort ? `Né(e) le ${soul.birthDateShort}` : ''}
-                  {soul.ageBracket ? ` · Tranche : ${soul.ageBracket}` : ''}
-                </div>
-              )}
               <div className="text-[11px] text-slate-600 mt-1">
                 Contact :{' '}
                 <strong>
                   {noPhone
                     ? `Injoignable (Code provisoire : ${soul.phoneNumber})`
-                    : `${soul.phoneNumber} (${
-                        soul.phoneOwnerType === 'Tiers'
-                          ? `Tiers · ${soul.thirdPartyRelation || 'Proche'}`
-                          : 'Personnel'
-                      })`}
+                    : soul.phoneNumber}
                 </strong>
-                {soul.secondaryPhoneNumber && (
-                  <span className="ml-2">
-                    · 2e tél : <strong>{soul.secondaryPhoneNumber}</strong> (
-                    {soul.secondaryPhoneOwnerType === 'Tiers'
-                      ? `Tiers · ${soul.secondaryThirdPartyRelation || 'Proche'}`
-                      : 'Personnel'}
-                    )
-                  </span>
-                )}
               </div>
             </div>
 
@@ -243,26 +221,9 @@ export const SoulDetailModal: React.FC<SoulDetailModalProps> = ({
                 <div>
                   Disponibilité :{' '}
                   {soul.canReceiveVisit ? (
-                    <div className="mt-1 space-y-1">
-                      {weekSlots.length > 0 || weekendSlots.length > 0 ? (
-                        <>
-                          {weekSlots.map((s) => (
-                            <div key={s.day} className="text-[11px] font-mono text-emerald-900">
-                              • {s.day} : De {s.startTime} à {s.endTime}
-                            </div>
-                          ))}
-                          {weekendSlots.map((s) => (
-                            <div key={s.day} className="text-[11px] font-mono text-indigo-900">
-                              • {s.day} : De {s.startTime} à {s.endTime}
-                            </div>
-                          ))}
-                        </>
-                      ) : (
-                        <strong className="text-emerald-800">
-                          Oui ({soul.visitDay || '-'} {soul.visitTime || ''})
-                        </strong>
-                      )}
-                    </div>
+                    <strong className="text-emerald-800">
+                      Oui ({soul.visitDay || '-'} {soul.visitTime || ''})
+                    </strong>
                   ) : (
                     <span className="text-amber-900">
                       Non ({soul.visitRefusalReason || 'Sans motif'})

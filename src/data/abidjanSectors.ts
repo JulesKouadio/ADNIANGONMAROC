@@ -382,6 +382,12 @@ export const getQuartiers = (commune: string): string[] => {
   return QUARTIERS_PAR_COMMUNE[commune];
 };
 
+export const getSecteurs = (commune: string, quartier: string): string[] => {
+  if (!quartier || quartier === OTHER_OPTION_LABEL) return [OTHER_OPTION_LABEL];
+  const validQuartiers = getQuartiers(commune);
+  return validQuartiers.includes(quartier) ? [quartier] : [OTHER_OPTION_LABEL];
+};
+
 /**
  * Force la casse : 1ère lettre en majuscule pour chaque mot.
  */
