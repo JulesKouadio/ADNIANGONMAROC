@@ -10,24 +10,51 @@ import {
   Crosshair,
   CheckCircle2,
   ArrowRight,
+  Clock,
+  Plus,
+  Trash2,
 } from 'lucide-react';
 import { useChurch } from '../context/ChurchContext';
 import {
   AccueilMode,
   ArrivalContextType,
+  AvailabilitySchedule,
+  DayTimeSlot,
+  HumanSex,
   NewSoul,
-  SoulGender,
+  PhoneOwnerType,
   StayDuration,
+  ThirdPartyRelation,
   WelcomeContextType,
 } from '../types';
-import { getCommunes, getQuartiers, getSecteurs } from '../data/abidjanSectors';
-import { WELCOME_CONTEXT_OPTIONS } from '../data/churchConstants';
 import {
+  OTHER_OPTION_LABEL,
+  getCommunes,
+  getQuartiers,
+  toTitleCaseWords,
+} from '../data/abidjanSectors';
+import {
+  THIRD_PARTY_RELATIONS,
+  WEEKEND_DAYS,
+  WEEK_DAYS,
+  WELCOME_CONTEXT_OPTIONS,
+  getAgeBracketLabel,
+} from '../data/churchConstants';
+import {
+  computeAgeFromDate,
   formatDateFr,
   formatLongDateFr,
   formatShortDateFr,
+  standardizeTimeFr,
+  timeFrToInput,
   toIsoDateInput,
 } from '../utils/date';
+import {
+  formatPhone10Digits,
+  isGeneratedNoPhone,
+  isValidPhone10Digits,
+  normalizePhone,
+} from '../utils/crypto';
 
 interface SoulRegistrationFormProps {
   editingSoul?: NewSoul | null;
@@ -36,15 +63,27 @@ interface SoulRegistrationFormProps {
   onSuccessNavigate?: () => void;
 }
 
+const mapInitialGender = (g?: NewSoul['gender']): HumanSex => {
+  if (g === 'Féminin' || g === 'FEMME') return 'Féminin';
+  return 'Masculin';
+};
+
 export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
   editingSoul,
   onCancelEdit,
   onSelectExistingSoulToEdit,
   onSuccessNavigate,
 }) => {
-  const { currentHost, findSoulByPhone, addNewSoul, updateSoul } = useChurch();
+  const {
+    currentHost,
+    findSoulByPhone,
+    generateProvisionalPhone,
+    addNewSoul,
+    updateSoul,
+  } = useChurch();
 
   const isEditing = Boolean(editingSoul);
+  const hostHasTeam = Boolean(currentHost?.teamId);
 
   // Mode Express / Long
   const [accueilMode, setAccueilMode] = useState<AccueilMode>(
@@ -61,27 +100,75 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
   const [receptionDateIso, setReceptionDateIso] = useState<string>(
     editingSoul ? toIsoDateInput(editingSoul.receptionDate) : new Date().toISOString().split('T')[0]
   );
-  const [nextContactDate, setNextContactDate] = useState<string>(
-    editingSoul?.nextContactDate || ''
+
+  // 2. Identité & Téléphones
+  const [phoneReachable, setPhoneReachable] = useState<boolean>(
+    editingSoul?.phoneReachable !== undefined
+      ? editingSoul.phoneReachable
+      : editingSoul
+      ? !isGeneratedNoPhone(editingSoul.phoneNumber)
+      : true
+  );
+  const [phoneOwnerType, setPhoneOwnerType] = useState<PhoneOwnerType>(
+    editingSoul?.phoneOwnerType || 'Personnel'
+  );
+  const [thirdPartyRelation, setThirdPartyRelation] = useState<ThirdPartyRelation>(
+    editingSoul?.thirdPartyRelation || 'Famille'
+  );
+  const [phoneNumber, setPhoneNumber] = useState<string>(
+    editingSoul?.phoneNumber ? formatPhone10Digits(editingSoul.phoneNumber) : ''
   );
 
-  // 2. Identité
-  const [gender, setGender] = useState<SoulGender>(editingSoul?.gender || 'HOMME');
+  const [showSecondaryPhone, setShowSecondaryPhone] = useState<boolean>(
+    Boolean(editingSoul?.secondaryPhoneNumber)
+  );
+  const [secondaryPhoneOwnerType, setSecondaryPhoneOwnerType] = useState<PhoneOwnerType>(
+    editingSoul?.secondaryPhoneOwnerType || 'Personnel'
+  );
+  const [secondaryThirdPartyRelation, setSecondaryThirdPartyRelation] = useState<ThirdPartyRelation>(
+    editingSoul?.secondaryThirdPartyRelation || 'Famille'
+  );
+  const [secondaryPhoneNumber, setSecondaryPhoneNumber] = useState<string>(
+    editingSoul?.secondaryPhoneNumber
+      ? formatPhone10Digits(editingSoul.secondaryPhoneNumber)
+      : ''
+  );
+
   const [lastName, setLastName] = useState<string>(editingSoul?.lastName || '');
   const [firstNames, setFirstNames] = useState<string>(editingSoul?.firstNames || '');
-  const [phoneNumber, setPhoneNumber] = useState<string>(editingSoul?.phoneNumber || '');
+  const [gender, setGender] = useState<HumanSex>(mapInitialGender(editingSoul?.gender));
+  const [birthDateIso, setBirthDateIso] = useState<string>(
+    editingSoul?.birthDateShort ? toIsoDateInput(editingSoul.birthDateShort, false) : ''
+  );
 
-  // 3. Localisation (Commune -> Quartier -> Secteur)
+  const computedAge = computeAgeFromDate(birthDateIso);
+  const computedAgeBracket = getAgeBracketLabel(computedAge);
+
+  // 3. Localisation (Commune -> Quartier / Secteur + Autre > A préciser)
   const communes = getCommunes();
-  const [commune, setCommune] = useState<string>(editingSoul?.commune || 'Yopougon');
-  const quartiers = getQuartiers(commune);
-  const [quartier, setQuartier] = useState<string>(
-    editingSoul?.quartier || quartiers[0] || ''
-  );
-  const secteurs = getSecteurs(commune, quartier);
-  const [secteur, setSecteur] = useState<string>(
-    editingSoul?.secteur || secteurs[0] || ''
-  );
+  const resolveCommuneSelection = (val?: string) => {
+    if (!val) return { select: 'Yopougon', custom: '' };
+    if (communes.includes(val) && val !== OTHER_OPTION_LABEL) {
+      return { select: val, custom: '' };
+    }
+    return { select: OTHER_OPTION_LABEL, custom: val === OTHER_OPTION_LABEL ? '' : val };
+  };
+  const initCommune = resolveCommuneSelection(editingSoul?.commune);
+  const [communeSelect, setCommuneSelect] = useState<string>(initCommune.select);
+  const [customCommune, setCustomCommune] = useState<string>(initCommune.custom);
+
+  const resolveQuartierSelection = (comm: string, qVal?: string) => {
+    const list = getQuartiers(comm);
+    if (!qVal) return { select: list[0] || OTHER_OPTION_LABEL, custom: '' };
+    if (list.includes(qVal) && qVal !== OTHER_OPTION_LABEL) {
+      return { select: qVal, custom: '' };
+    }
+    return { select: OTHER_OPTION_LABEL, custom: qVal === OTHER_OPTION_LABEL ? '' : qVal };
+  };
+  const initQuartier = resolveQuartierSelection(initCommune.select, editingSoul?.quartier);
+  const [quartierSelect, setQuartierSelect] = useState<string>(initQuartier.select);
+  const [customQuartier, setCustomQuartier] = useState<string>(initQuartier.custom);
+
   const [addressLandmark, setAddressLandmark] = useState<string>(
     editingSoul?.addressLandmark || ''
   );
@@ -91,12 +178,18 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
   );
   const [locatingGps, setLocatingGps] = useState(false);
 
-  // 4. Visite à domicile (conservée selon demande utilisateur)
+  // 4. Disponibilité (remplace Visite à domicile)
   const [canReceiveVisit, setCanReceiveVisit] = useState<boolean>(
     editingSoul?.canReceiveVisit !== undefined ? editingSoul.canReceiveVisit : true
   );
-  const [visitDay, setVisitDay] = useState<string>(editingSoul?.visitDay || 'Samedi');
-  const [visitTime, setVisitTime] = useState<string>(editingSoul?.visitTime || '16h00');
+  const [weekSlots, setWeekSlots] = useState<DayTimeSlot[]>(
+    editingSoul?.availability?.weekSlots || []
+  );
+  const [weekendSlots, setWeekendSlots] = useState<DayTimeSlot[]>(
+    editingSoul?.availability?.weekendSlots || [
+      { day: 'Samedi', startTime: '16h00', endTime: '18h00' },
+    ]
+  );
   const [visitRefusalReason, setVisitRefusalReason] = useState<string>(
     editingSoul?.visitRefusalReason || ''
   );
@@ -112,7 +205,7 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
     editingSoul?.arrivalReferrerName || ''
   );
 
-  // 6. Vie spirituelle (cascade)
+  // 6. Vie spirituelle + Observation / Requête de prière
   const [isChristian, setIsChristian] = useState<boolean>(
     editingSoul?.isChristian !== undefined ? editingSoul.isChristian : false
   );
@@ -125,6 +218,7 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
   const [isActiveInDepartment, setIsActiveInDepartment] = useState<boolean>(
     editingSoul?.isActiveInDepartment !== undefined ? editingSoul.isActiveInDepartment : false
   );
+  const [observation, setObservation] = useState<string>(editingSoul?.observation || '');
 
   // 7. Consentements obligatoires
   const [consentToContact, setConsentToContact] = useState<boolean>(
@@ -137,36 +231,84 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
     editingSoul?.consentToRecord || false
   );
 
-  // 8. Observation
-  const [observation, setObservation] = useState<string>(editingSoul?.observation || '');
-
   // UI feedback
   const [formError, setFormError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [savedSoulModal, setSavedSoulModal] = useState<NewSoul | null>(null);
 
-  // Re-sync state when editingSoul prop changes
   useEffect(() => {
     if (editingSoul) {
       setAccueilMode(editingSoul.accueilMode || 'long');
       setWelcomeContextType(editingSoul.welcomeContextType || 'Culte');
       setWelcomeMeetingDay(editingSoul.welcomeMeetingDay || 'Mardi');
       setReceptionDateIso(toIsoDateInput(editingSoul.receptionDate));
-      setGender(editingSoul.gender || 'HOMME');
+
+      const reachable =
+        editingSoul.phoneReachable !== undefined
+          ? editingSoul.phoneReachable
+          : !isGeneratedNoPhone(editingSoul.phoneNumber);
+      setPhoneReachable(reachable);
+      setPhoneOwnerType(editingSoul.phoneOwnerType || 'Personnel');
+      setThirdPartyRelation(editingSoul.thirdPartyRelation || 'Famille');
+      setPhoneNumber(formatPhone10Digits(editingSoul.phoneNumber));
+
+      setShowSecondaryPhone(Boolean(editingSoul.secondaryPhoneNumber));
+      setSecondaryPhoneOwnerType(editingSoul.secondaryPhoneOwnerType || 'Personnel');
+      setSecondaryThirdPartyRelation(editingSoul.secondaryThirdPartyRelation || 'Famille');
+      setSecondaryPhoneNumber(
+        editingSoul.secondaryPhoneNumber
+          ? formatPhone10Digits(editingSoul.secondaryPhoneNumber)
+          : ''
+      );
+
       setLastName(editingSoul.lastName || '');
       setFirstNames(editingSoul.firstNames || '');
-      setPhoneNumber(editingSoul.phoneNumber || '');
-      setCommune(editingSoul.commune || 'Yopougon');
-      setQuartier(editingSoul.quartier || '');
-      setSecteur(editingSoul.secteur || '');
+      setGender(mapInitialGender(editingSoul.gender));
+      setBirthDateIso(
+        editingSoul.birthDateShort ? toIsoDateInput(editingSoul.birthDateShort, false) : ''
+      );
+
+      const cRes = resolveCommuneSelection(editingSoul.commune);
+      setCommuneSelect(cRes.select);
+      setCustomCommune(cRes.custom);
+      const qRes = resolveQuartierSelection(cRes.select, editingSoul.quartier);
+      setQuartierSelect(qRes.select);
+      setCustomQuartier(qRes.custom);
+
       setAddressLandmark(editingSoul.addressLandmark || '');
       setGps(editingSoul.gps || '');
       setStayDuration(editingSoul.stayDuration || 'Permanent');
-      setCanReceiveVisit(editingSoul.canReceiveVisit !== undefined ? editingSoul.canReceiveVisit : true);
-      setVisitDay(editingSoul.visitDay || 'Samedi');
-      setVisitTime(editingSoul.visitTime || '16h00');
+      setCanReceiveVisit(
+        editingSoul.canReceiveVisit !== undefined ? editingSoul.canReceiveVisit : true
+      );
+
+      if (editingSoul.availability) {
+        setWeekSlots(editingSoul.availability.weekSlots || []);
+        setWeekendSlots(editingSoul.availability.weekendSlots || []);
+      } else if (editingSoul.visitDay && WEEK_DAYS.includes(editingSoul.visitDay)) {
+        setWeekSlots([
+          {
+            day: editingSoul.visitDay,
+            startTime: editingSoul.visitTime || '16h00',
+            endTime: '18h00',
+          },
+        ]);
+        setWeekendSlots([]);
+      } else if (editingSoul.visitDay && WEEKEND_DAYS.includes(editingSoul.visitDay)) {
+        setWeekSlots([]);
+        setWeekendSlots([
+          {
+            day: editingSoul.visitDay,
+            startTime: editingSoul.visitTime || '16h00',
+            endTime: '18h00',
+          },
+        ]);
+      } else {
+        setWeekSlots([]);
+        setWeekendSlots([{ day: 'Samedi', startTime: '16h00', endTime: '18h00' }]);
+      }
+
       setVisitRefusalReason(editingSoul.visitRefusalReason || '');
-      setNextContactDate(editingSoul.nextContactDate || '');
       setArrivalContext(editingSoul.arrivalContext || 'Librement');
       setArrivalSubContext(editingSoul.arrivalSubContext || '');
       setArrivalReferrerName(editingSoul.arrivalReferrerName || '');
@@ -174,32 +316,80 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
       setIsAssemblyMember(Boolean(editingSoul.isAssemblyMember));
       setIsBaptized(Boolean(editingSoul.isBaptized));
       setIsActiveInDepartment(Boolean(editingSoul.isActiveInDepartment));
+      setObservation(editingSoul.observation || '');
       setConsentToContact(Boolean(editingSoul.consentToContact));
       setConsentToContactDateLong(editingSoul.consentToContactDateLong || '');
       setConsentToRecord(Boolean(editingSoul.consentToRecord));
-      setObservation(editingSoul.observation || '');
       setFormError(null);
     }
   }, [editingSoul]);
 
-  // Duplicate phone key detection
-  const duplicateSoul = phoneNumber.trim().length >= 6
-    ? findSoulByPhone(phoneNumber, editingSoul?.id)
-    : undefined;
+  const matchedPhoneSoul =
+    phoneReachable && normalizePhone(phoneNumber).length >= 10
+      ? findSoulByPhone(phoneNumber, editingSoul?.id)
+      : undefined;
 
-  const handleCommuneChange = (newCommune: string) => {
-    setCommune(newCommune);
-    const nextQuartiers = getQuartiers(newCommune);
-    const firstQ = nextQuartiers[0] || '';
-    setQuartier(firstQ);
-    const nextSecteurs = getSecteurs(newCommune, firstQ);
-    setSecteur(nextSecteurs[0] || '');
+  const isStrictDuplicate =
+    Boolean(matchedPhoneSoul) && phoneOwnerType === 'Personnel' && matchedPhoneSoul?.phoneOwnerType !== 'Tiers';
+
+  const quartiersOptions = getQuartiers(communeSelect);
+
+  const handleCommuneSelectChange = (val: string) => {
+    setCommuneSelect(val);
+    if (val !== OTHER_OPTION_LABEL) {
+      setCustomCommune('');
+    }
+    const nextQ = getQuartiers(val);
+    setQuartierSelect(nextQ[0] || OTHER_OPTION_LABEL);
+    setCustomQuartier('');
   };
 
-  const handleQuartierChange = (newQuartier: string) => {
-    setQuartier(newQuartier);
-    const nextSecteurs = getSecteurs(commune, newQuartier);
-    setSecteur(nextSecteurs[0] || '');
+  const toggleWeekDay = (day: string) => {
+    setWeekSlots((prev) => {
+      if (prev.some((s) => s.day === day)) {
+        return prev.filter((s) => s.day !== day);
+      }
+      return [...prev, { day, startTime: '16h00', endTime: '18h00' }];
+    });
+  };
+
+  const toggleWeekendDay = (day: string) => {
+    setWeekendSlots((prev) => {
+      if (prev.some((s) => s.day === day)) {
+        return prev.filter((s) => s.day !== day);
+      }
+      return [...prev, { day, startTime: '15h00', endTime: '17h00' }];
+    });
+  };
+
+  const updateSlotTime = (
+    period: 'week' | 'weekend',
+    day: string,
+    field: 'startTime' | 'endTime',
+    inputVal: string
+  ) => {
+    const formatted = standardizeTimeFr(inputVal);
+    const updater = (list: DayTimeSlot[]) =>
+      list.map((s) => (s.day === day ? { ...s, [field]: formatted } : s));
+    if (period === 'week') setWeekSlots(updater);
+    else setWeekendSlots(updater);
+  };
+
+  const handleToggleReachable = (reachable: boolean) => {
+    setPhoneReachable(reachable);
+    if (!reachable) {
+      const code =
+        editingSoul && !editingSoul.phoneReachable && editingSoul.phoneNumber
+          ? editingSoul.phoneNumber
+          : generateProvisionalPhone();
+      setPhoneNumber(code);
+      setShowSecondaryPhone(false);
+      setSecondaryPhoneNumber('');
+    } else {
+      if (isGeneratedNoPhone(phoneNumber)) {
+        setPhoneNumber('');
+      }
+    }
   };
 
   const handleCaptureGps = () => {
@@ -224,17 +414,25 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
 
   const handleReset = () => {
     setFormError(null);
+    setPhoneReachable(true);
+    setPhoneOwnerType('Personnel');
+    setThirdPartyRelation('Famille');
+    setPhoneNumber('');
+    setShowSecondaryPhone(false);
+    setSecondaryPhoneOwnerType('Personnel');
+    setSecondaryThirdPartyRelation('Famille');
+    setSecondaryPhoneNumber('');
     setLastName('');
     setFirstNames('');
-    setPhoneNumber('');
+    setGender('Masculin');
+    setBirthDateIso('');
     setAddressLandmark('');
     setGps('');
     setStayDuration('Permanent');
     setCanReceiveVisit(true);
-    setVisitDay('Samedi');
-    setVisitTime('16h00');
+    setWeekSlots([]);
+    setWeekendSlots([{ day: 'Samedi', startTime: '16h00', endTime: '18h00' }]);
     setVisitRefusalReason('');
-    setNextContactDate('');
     setArrivalContext('Librement');
     setArrivalSubContext('');
     setArrivalReferrerName('');
@@ -242,10 +440,10 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
     setIsAssemblyMember(false);
     setIsBaptized(false);
     setIsActiveInDepartment(false);
+    setObservation('');
     setConsentToContact(false);
     setConsentToContactDateLong('');
     setConsentToRecord(false);
-    setObservation('');
     setSavedSoulModal(null);
   };
 
@@ -253,20 +451,52 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
     e.preventDefault();
     setFormError(null);
 
-    if (duplicateSoul) {
+    if (!isEditing && !hostHasTeam) {
       setFormError(
-        `Le numéro ${phoneNumber} existe déjà dans le registre (${duplicateSoul.firstNames} ${duplicateSoul.lastName}). Ouvrez la fiche existante pour la compléter.`
+        "Impossible d'enregistrer : vous devez d'abord être assigné(e) à une Équipe d'accompagnement pour effectuer une Réception."
       );
       return;
     }
 
-    if (!lastName.trim() || !firstNames.trim() || !phoneNumber.trim()) {
-      setFormError("Veuillez renseigner le nom, les prénoms et le numéro de téléphone.");
+    if (isStrictDuplicate && matchedPhoneSoul) {
+      setFormError(
+        `Le numéro personnel ${phoneNumber} existe déjà (${matchedPhoneSoul.firstNames} ${matchedPhoneSoul.lastName}). Ouvrez la fiche existante pour la compléter.`
+      );
       return;
     }
 
-    if (!commune || !quartier || !secteur) {
-      setFormError("Veuillez sélectionner la commune, le quartier et le secteur.");
+    if (phoneReachable && !isValidPhone10Digits(phoneNumber)) {
+      setFormError('Le numéro de téléphone principal doit contenir exactement 10 chiffres (format xx xx xx xx xx).');
+      return;
+    }
+
+    if (phoneReachable && showSecondaryPhone && secondaryPhoneNumber.trim() && !isValidPhone10Digits(secondaryPhoneNumber)) {
+      setFormError('Le 2e numéro de téléphone doit contenir exactement 10 chiffres (format xx xx xx xx xx).');
+      return;
+    }
+
+    if (!lastName.trim() || !firstNames.trim()) {
+      setFormError('Veuillez renseigner le nom et les prénoms.');
+      return;
+    }
+
+    const finalCommune =
+      communeSelect === OTHER_OPTION_LABEL ? toTitleCaseWords(customCommune.trim()) : communeSelect;
+    const finalQuartier =
+      quartierSelect === OTHER_OPTION_LABEL ? toTitleCaseWords(customQuartier.trim()) : quartierSelect;
+
+    if (!finalCommune || !finalQuartier) {
+      setFormError('Veuillez renseigner la Commune et le Quartier / Secteur.');
+      return;
+    }
+
+    if (accueilMode === 'long' && canReceiveVisit && weekSlots.length === 0 && weekendSlots.length === 0) {
+      setFormError('Veuillez sélectionner au moins un jour de disponibilité (Semaine ou Week-end).');
+      return;
+    }
+
+    if (accueilMode === 'long' && !canReceiveVisit && !visitRefusalReason.trim()) {
+      setFormError("Veuillez indiquer le motif d'indisponibilité.");
       return;
     }
 
@@ -284,45 +514,73 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
       return;
     }
 
-    if (accueilMode === 'long' && !canReceiveVisit && !visitRefusalReason.trim()) {
-      setFormError("Veuillez indiquer le motif en cas de refus de visite à domicile.");
-      return;
-    }
-
-    const effectiveContactDateLong =
-      consentToContactDateLong || formatLongDateFr(new Date());
-
+    const effectiveContactDateLong = consentToContactDateLong || formatLongDateFr(new Date());
     const shortReceptionDate = formatShortDateFr(receptionDateIso);
+    const effectivePhone = phoneReachable
+      ? formatPhone10Digits(phoneNumber)
+      : phoneNumber || generateProvisionalPhone();
+
+    const availabilityPayload: AvailabilitySchedule | undefined =
+      accueilMode === 'long' && canReceiveVisit
+        ? { weekSlots, weekendSlots }
+        : editingSoul?.availability;
+
+    const allSlotsSummary = [...weekSlots, ...weekendSlots]
+      .map((s) => `${s.day} (${s.startTime}-${s.endTime})`)
+      .join(', ');
 
     const payloadBase = {
       accueilMode,
       welcomeContextType,
-      welcomeMeetingDay:
-        welcomeContextType === 'Réunion du soir' ? welcomeMeetingDay : '',
+      welcomeMeetingDay: welcomeContextType === 'Réunion du soir' ? welcomeMeetingDay : '',
       receptionDate: shortReceptionDate,
       gender,
+      birthDateShort: birthDateIso ? formatShortDateFr(birthDateIso) : '',
+      ageBracket: computedAgeBracket,
       lastName: lastName.trim().toUpperCase(),
-      firstNames: firstNames.trim(),
-      phoneNumber: phoneNumber.trim(),
-      commune,
-      quartier,
-      secteur,
+      firstNames: toTitleCaseWords(firstNames.trim()),
+      phoneReachable,
+      phoneOwnerType: phoneReachable ? phoneOwnerType : undefined,
+      thirdPartyRelation:
+        phoneReachable && phoneOwnerType === 'Tiers' ? thirdPartyRelation : undefined,
+      phoneNumber: effectivePhone,
+      secondaryPhoneOwnerType:
+        phoneReachable && showSecondaryPhone && secondaryPhoneNumber.trim()
+          ? secondaryPhoneOwnerType
+          : undefined,
+      secondaryThirdPartyRelation:
+        phoneReachable &&
+        showSecondaryPhone &&
+        secondaryPhoneNumber.trim() &&
+        secondaryPhoneOwnerType === 'Tiers'
+          ? secondaryThirdPartyRelation
+          : undefined,
+      secondaryPhoneNumber:
+        phoneReachable && showSecondaryPhone && secondaryPhoneNumber.trim()
+          ? formatPhone10Digits(secondaryPhoneNumber)
+          : '',
+      commune: finalCommune,
+      quartier: finalQuartier,
       addressLandmark: addressLandmark.trim(),
       gps: accueilMode === 'long' ? gps.trim() : editingSoul?.gps || '',
       stayDuration: accueilMode === 'long' ? stayDuration : editingSoul?.stayDuration,
-      canReceiveVisit:
-        accueilMode === 'long' ? canReceiveVisit : editingSoul?.canReceiveVisit,
+      canReceiveVisit: accueilMode === 'long' ? canReceiveVisit : editingSoul?.canReceiveVisit,
+      availability: availabilityPayload,
       visitDay:
-        accueilMode === 'long' && canReceiveVisit ? visitDay : editingSoul?.visitDay || '',
+        accueilMode === 'long' && canReceiveVisit
+          ? allSlotsSummary.slice(0, 140)
+          : editingSoul?.visitDay || '',
       visitTime:
-        accueilMode === 'long' && canReceiveVisit ? visitTime : editingSoul?.visitTime || '',
+        accueilMode === 'long' && canReceiveVisit
+          ? weekSlots[0]?.startTime || weekendSlots[0]?.startTime || ''
+          : editingSoul?.visitTime || '',
       visitRefusalReason:
-        accueilMode === 'long' && !canReceiveVisit
-          ? visitRefusalReason.trim()
+        accueilMode === 'long'
+          ? canReceiveVisit
+            ? ''
+            : visitRefusalReason.trim()
           : editingSoul?.visitRefusalReason || '',
-      nextContactDate,
-      arrivalContext:
-        accueilMode === 'long' ? arrivalContext : editingSoul?.arrivalContext,
+      arrivalContext: accueilMode === 'long' ? arrivalContext : editingSoul?.arrivalContext,
       arrivalSubContext:
         accueilMode === 'long'
           ? arrivalContext === 'Librement'
@@ -344,6 +602,7 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
         accueilMode === 'long' && isChristian && isBaptized
           ? isActiveInDepartment
           : editingSoul?.isActiveInDepartment,
+      observation: accueilMode === 'long' ? observation.trim() : editingSoul?.observation || '',
       consentToContact: true,
       consentToContactDateLong: effectiveContactDateLong,
       consentToRecord: true,
@@ -352,7 +611,6 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
         editingSoul?.recordedByName ||
         (currentHost ? `${currentHost.firstNames} ${currentHost.lastName}` : 'Hôte'),
       recordedByPhone: editingSoul?.recordedByPhone || currentHost?.phone || '',
-      observation: accueilMode === 'long' ? observation.trim() : editingSoul?.observation || '',
     };
 
     setIsSubmitting(true);
@@ -365,7 +623,7 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
         setSavedSoulModal({
           ...payloadBase,
           id: newId,
-          normalizedPhone: phoneNumber.trim(),
+          normalizedPhone: normalizePhone(effectivePhone),
           followUpState: 'en_attente_decision',
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
@@ -380,36 +638,11 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
     }
   };
 
-  const daysOfWeek = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'];
-
   const cleanPhone = (phone: string) => phone.replace(/[^0-9+]/g, '');
-
-  const missingTeamForRegistration =
-    !isEditing && currentHost?.role !== 'Responsable' && !currentHost?.teamId;
-
-  if (missingTeamForRegistration) {
-    return (
-      <div className="max-w-5xl mx-auto py-6 px-4 sm:px-6">
-        <div
-          role="alert"
-          className="flex items-start gap-3 rounded-[5px] border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950"
-        >
-          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
-          <div>
-            <p className="font-bold">Enregistrement indisponible : aucune équipe assignée</p>
-            <p className="mt-1">
-              Votre profil n’est pas encore rattaché à une équipe. Demandez au Responsable de vous
-              assigner une équipe avant de commencer l’enregistrement d’une âme.
-            </p>
-          </div>
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div className="max-w-5xl mx-auto py-6 px-4 sm:px-6">
-      {/* Header Container - Uniform Indigo/Purple without orange bar */}
+      {/* Header Container - Uniform Indigo without orange bar */}
       <div className="bg-indigo-950 rounded-[5px] p-5 sm:p-6 text-white shadow-2xs mb-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
@@ -454,6 +687,23 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
         </div>
       </div>
 
+      {/* Mandatory Team Membership Guard */}
+      {!isEditing && !hostHasTeam && (
+        <div className="mb-5 p-4 bg-rose-50 border border-rose-300 rounded-[5px] flex items-start space-x-3 text-xs text-rose-950">
+          <AlertTriangle className="w-5 h-5 text-rose-700 shrink-0 mt-0.5" />
+          <div>
+            <p className="font-bold uppercase">
+              Assignation à une équipe requise avant toute Réception
+            </p>
+            <p className="mt-1">
+              Votre compte ({currentHost?.firstNames} {currentHost?.lastName}) n'est rattaché à
+              aucune <strong>Équipe d'accompagnement</strong>. Pour effectuer une Réception, vous
+              devez d'abord être assigné(e) à une équipe (dans « Équipes & Hôtes » par un Responsable).
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Warning banner for Accueil Express */}
       {accueilMode === 'express' && (
         <div className="mb-5 p-3.5 bg-amber-50 border border-amber-300 rounded-[5px] flex items-start space-x-2.5 text-xs text-amber-950">
@@ -461,9 +711,8 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
           <div>
             <p className="font-bold">Mode Accueil Express (Enregistrement partiel)</p>
             <p className="mt-0.5">
-              Seuls les champs essentiels sont affichés pour une réception rapide. Les champs résiduels
-              pourront être complétés plus tard en <strong>Accueil Long</strong>. La fermeture d'un
-              suivi n'est possible qu'une fois l'Accueil Long complété.
+              Les champs essentiels (incluant Sexe et Date de naissance) sont saisis rapidement.
+              Les champs résiduels pourront être complétés plus tard en <strong>Accueil Long</strong>.
             </p>
           </div>
         </div>
@@ -538,32 +787,247 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
           </div>
         </div>
 
-        {/* 2. Identité (Téléphone = clé unique) */}
-        <div className="bg-white rounded-[5px] p-5 border border-slate-200 shadow-2xs">
-          <h2 className="text-sm font-bold uppercase tracking-wider text-indigo-950 border-b border-slate-200 pb-2.5 mb-4">
+        {/* 2. Identité de l'Âme */}
+        <div className="bg-white rounded-[5px] p-5 border border-slate-200 shadow-2xs space-y-4">
+          <h2 className="text-sm font-bold uppercase tracking-wider text-indigo-950 border-b border-slate-200 pb-2.5">
             2. Identité de l'Âme
           </h2>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div>
-              <label className="block text-xs font-bold text-slate-700 uppercase mb-1.5">
-                Téléphone (Clé unique) <span className="text-rose-600">*</span>
+          {/* Joignable par téléphone ? */}
+          <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-[5px] space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <label className="text-xs font-bold text-slate-800 uppercase">
+                Joignable par téléphone ? <span className="text-rose-600">*</span>
               </label>
-              <div className="relative">
-                <input
-                  type="tel"
-                  required
-                  placeholder="Ex: 0700112233"
-                  value={phoneNumber}
-                  onChange={(e) => setPhoneNumber(e.target.value)}
-                  className={`w-full px-3 py-2 bg-slate-50 border rounded-[5px] text-xs font-bold font-mono text-slate-900 outline-none focus:bg-white ${
-                    duplicateSoul ? 'border-rose-500 ring-1 ring-rose-500' : 'border-slate-300 focus:border-indigo-700'
+              <div className="grid grid-cols-2 gap-2 w-48">
+                <button
+                  type="button"
+                  onClick={() => handleToggleReachable(true)}
+                  className={`py-1.5 px-3 rounded-[5px] border text-xs font-bold ${
+                    phoneReachable
+                      ? 'bg-indigo-900 border-indigo-900 text-white'
+                      : 'bg-white border-slate-300 text-slate-700'
                   }`}
-                />
-                <Phone className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-2.5 pointer-events-none" />
+                >
+                  OUI
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleToggleReachable(false)}
+                  className={`py-1.5 px-3 rounded-[5px] border text-xs font-bold ${
+                    !phoneReachable
+                      ? 'bg-amber-800 border-amber-800 text-white'
+                      : 'bg-white border-slate-300 text-slate-700'
+                  }`}
+                >
+                  NON
+                </button>
               </div>
             </div>
 
+            {!phoneReachable ? (
+              <div className="p-3 bg-amber-50 border border-amber-200 rounded-[5px] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                <div>
+                  <span className="font-bold text-amber-950">
+                    Numéro provisoire généré automatiquement :
+                  </span>{' '}
+                  <span className="font-mono font-extrabold text-indigo-950 ml-1">
+                    {phoneNumber}
+                  </span>
+                </div>
+                <span className="text-[11px] text-amber-800">
+                  Index spécial pour personne sans téléphone / injoignable
+                </span>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">
+                      Nature du numéro 1
+                    </label>
+                    <select
+                      value={phoneOwnerType}
+                      onChange={(e) => setPhoneOwnerType(e.target.value as PhoneOwnerType)}
+                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-[5px] text-xs font-semibold text-slate-900"
+                    >
+                      <option value="Personnel">Personnel</option>
+                      <option value="Tiers">Tiers (Parent / Proche)</option>
+                    </select>
+                  </div>
+
+                  {phoneOwnerType === 'Tiers' && (
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">
+                        De qui ?
+                      </label>
+                      <select
+                        value={thirdPartyRelation}
+                        onChange={(e) =>
+                          setThirdPartyRelation(e.target.value as ThirdPartyRelation)
+                        }
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-[5px] text-xs font-semibold text-slate-900"
+                      >
+                        {THIRD_PARTY_RELATIONS.map((rel) => (
+                          <option key={rel} value={rel}>
+                            {rel}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  <div className={phoneOwnerType === 'Personnel' ? 'sm:col-span-2' : ''}>
+                    <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">
+                      Numéro 1 (10 chiffres : xx xx xx xx xx) <span className="text-rose-600">*</span>
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="tel"
+                        required
+                        inputMode="numeric"
+                        placeholder="07 00 11 22 33"
+                        value={phoneNumber}
+                        onChange={(e) => setPhoneNumber(formatPhone10Digits(e.target.value))}
+                        className={`w-full px-3 py-2 bg-white border rounded-[5px] text-xs font-bold font-mono text-slate-900 outline-none ${
+                          isStrictDuplicate
+                            ? 'border-rose-500 ring-1 ring-rose-500'
+                            : 'border-slate-300 focus:border-indigo-700'
+                        }`}
+                      />
+                      <Phone className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-2.5 pointer-events-none" />
+                    </div>
+                  </div>
+                </div>
+
+                {/* 2e numéro optionnel */}
+                {!showSecondaryPhone ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowSecondaryPhone(true)}
+                    className="inline-flex items-center space-x-1 text-xs font-bold text-indigo-900 hover:underline"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Ajouter un 2e numéro de téléphone</span>
+                  </button>
+                ) : (
+                  <div className="pt-2 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">
+                        Nature du numéro 2
+                      </label>
+                      <select
+                        value={secondaryPhoneOwnerType}
+                        onChange={(e) =>
+                          setSecondaryPhoneOwnerType(e.target.value as PhoneOwnerType)
+                        }
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-[5px] text-xs font-semibold text-slate-900"
+                      >
+                        <option value="Personnel">Personnel</option>
+                        <option value="Tiers">Tiers (Parent / Proche)</option>
+                      </select>
+                    </div>
+
+                    {secondaryPhoneOwnerType === 'Tiers' && (
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">
+                          De qui ?
+                        </label>
+                        <select
+                          value={secondaryThirdPartyRelation}
+                          onChange={(e) =>
+                            setSecondaryThirdPartyRelation(e.target.value as ThirdPartyRelation)
+                          }
+                          className="w-full px-3 py-2 bg-white border border-slate-300 rounded-[5px] text-xs font-semibold text-slate-900"
+                        >
+                          {THIRD_PARTY_RELATIONS.map((rel) => (
+                            <option key={rel} value={rel}>
+                              {rel}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    <div
+                      className={`flex items-center space-x-2 ${
+                        secondaryPhoneOwnerType === 'Personnel' ? 'sm:col-span-2' : ''
+                      }`}
+                    >
+                      <div className="flex-1">
+                        <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">
+                          Numéro 2 (xx xx xx xx xx)
+                        </label>
+                        <input
+                          type="tel"
+                          inputMode="numeric"
+                          placeholder="05 00 11 22 33"
+                          value={secondaryPhoneNumber}
+                          onChange={(e) =>
+                            setSecondaryPhoneNumber(formatPhone10Digits(e.target.value))
+                          }
+                          className="w-full px-3 py-2 bg-white border border-slate-300 rounded-[5px] text-xs font-bold font-mono text-slate-900"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowSecondaryPhone(false);
+                          setSecondaryPhoneNumber('');
+                        }}
+                        title="Retirer le 2e numéro"
+                        className="mt-5 p-2 text-slate-400 hover:text-rose-700 bg-white border border-slate-300 rounded-[5px]"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Alerte doublon ou info tiers partagé */}
+          {matchedPhoneSoul && (
+            <div
+              className={`p-3.5 border rounded-[5px] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
+                isStrictDuplicate
+                  ? 'bg-rose-50 border-rose-300 text-rose-950'
+                  : 'bg-indigo-50 border-indigo-200 text-indigo-950'
+              }`}
+            >
+              <div>
+                <p className="font-bold">
+                  {isStrictDuplicate
+                    ? `Doublon détecté : Ce numéro personnel appartient déjà à ${matchedPhoneSoul.firstNames} ${matchedPhoneSoul.lastName}`
+                    : `Numéro tiers déjà présent sur la fiche de ${matchedPhoneSoul.firstNames} ${matchedPhoneSoul.lastName} (partage familial/tiers autorisé)`}
+                </p>
+                <p className="mt-0.5">
+                  Mode actuel :{' '}
+                  <strong>
+                    {matchedPhoneSoul.accueilMode === 'express'
+                      ? 'Accueil Express (Partiel)'
+                      : 'Accueil Long'}
+                  </strong>{' '}
+                  · Reçu(e) le {matchedPhoneSoul.receptionDate} ({matchedPhoneSoul.commune} /{' '}
+                  {matchedPhoneSoul.quartier})
+                </p>
+              </div>
+              {onSelectExistingSoulToEdit && (
+                <button
+                  type="button"
+                  onClick={() => onSelectExistingSoulToEdit(matchedPhoneSoul)}
+                  className="inline-flex items-center space-x-1.5 px-3 py-2 bg-indigo-900 hover:bg-indigo-800 text-white rounded-[5px] font-bold shrink-0"
+                >
+                  <span>Ouvrir la fiche existante</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Nom, Prénoms, Sexe, Date de naissance, Tranche */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
             <div>
               <label className="block text-xs font-bold text-slate-700 uppercase mb-1.5">
                 Nom <span className="text-rose-600">*</span>
@@ -590,72 +1054,79 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
                 required
                 placeholder="Ex: Emmanuel"
                 value={firstNames}
-                onChange={(e) => setFirstNames(e.target.value)}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-[5px] text-xs font-medium text-slate-900 capitalize outline-none focus:bg-white focus:border-indigo-700"
+                onChange={(e) => setFirstNames(toTitleCaseWords(e.target.value))}
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-[5px] text-xs font-medium text-slate-900 outline-none focus:bg-white focus:border-indigo-700"
               />
             </div>
 
             <div>
               <label className="block text-xs font-bold text-slate-700 uppercase mb-1.5">
-                Catégorie / Genre
+                Sexe <span className="text-rose-600">*</span>
               </label>
-              <select
-                value={gender}
-                onChange={(e) => setGender(e.target.value as SoulGender)}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-[5px] text-xs font-semibold text-slate-900 outline-none focus:border-indigo-700"
-              >
-                <option value="HOMME">HOMME</option>
-                <option value="FEMME">FEMME</option>
-                <option value="JEUNE">JEUNE</option>
-                <option value="ENFANT">ENFANT</option>
-              </select>
+              <div className="grid grid-cols-2 gap-2">
+                {(['Masculin', 'Féminin'] as HumanSex[]).map((sx) => (
+                  <button
+                    key={sx}
+                    type="button"
+                    onClick={() => setGender(sx)}
+                    className={`py-2 px-2 rounded-[5px] border text-xs font-bold transition ${
+                      gender === sx
+                        ? 'bg-indigo-900 border-indigo-900 text-white'
+                        : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    {sx}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="block text-xs font-bold text-slate-700 uppercase">
+                  Date de naissance
+                </label>
+                {birthDateIso && (
+                  <span className="text-[10px] font-mono text-indigo-900">
+                    {formatShortDateFr(birthDateIso)}
+                  </span>
+                )}
+              </div>
+              <input
+                type="date"
+                value={birthDateIso}
+                onChange={(e) => setBirthDateIso(e.target.value)}
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-[5px] text-xs font-medium text-slate-900 outline-none focus:border-indigo-700"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 uppercase mb-1.5">
+                Tranche d'âge
+              </label>
+              <div className="px-3 py-2 bg-slate-100 border border-slate-200 rounded-[5px] text-xs font-bold text-indigo-950 min-h-[34px] flex items-center">
+                {computedAgeBracket
+                  ? `${computedAgeBracket} (${computedAge} ans)`
+                  : 'Saisir naissance'}
+              </div>
             </div>
           </div>
-
-          {/* Alerte doublon téléphone */}
-          {duplicateSoul && (
-            <div className="mt-4 p-3.5 bg-rose-50 border border-rose-300 rounded-[5px] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-              <div className="text-rose-950">
-                <p className="font-bold">
-                  Doublon détecté : Ce numéro appartient déjà à {duplicateSoul.firstNames}{' '}
-                  {duplicateSoul.lastName}
-                </p>
-                <p className="text-rose-800 mt-0.5">
-                  Mode actuel :{' '}
-                  <strong>
-                    {duplicateSoul.accueilMode === 'express' ? 'Accueil Express (Partiel)' : 'Accueil Long'}
-                  </strong>{' '}
-                  · Reçu(e) le {duplicateSoul.receptionDate} ({duplicateSoul.commune} / {duplicateSoul.quartier})
-                </p>
-              </div>
-              {onSelectExistingSoulToEdit && (
-                <button
-                  type="button"
-                  onClick={() => onSelectExistingSoulToEdit(duplicateSoul)}
-                  className="inline-flex items-center space-x-1.5 px-3 py-2 bg-indigo-900 hover:bg-indigo-800 text-white rounded-[5px] font-bold shrink-0"
-                >
-                  <span>Ouvrir la fiche existante pour la compléter</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-          )}
         </div>
 
         {/* 3. Localisation */}
-        <div className="bg-white rounded-[5px] p-5 border border-slate-200 shadow-2xs">
-          <h2 className="text-sm font-bold uppercase tracking-wider text-indigo-950 border-b border-slate-200 pb-2.5 mb-4">
+        <div className="bg-white rounded-[5px] p-5 border border-slate-200 shadow-2xs space-y-4">
+          <h2 className="text-sm font-bold uppercase tracking-wider text-indigo-950 border-b border-slate-200 pb-2.5">
             3. Localisation
           </h2>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div>
-              <label className="block text-xs font-bold text-slate-700 uppercase mb-1.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <label className="block text-xs font-bold text-slate-700 uppercase">
                 Commune <span className="text-rose-600">*</span>
               </label>
               <select
-                value={commune}
-                onChange={(e) => handleCommuneChange(e.target.value)}
+                value={communeSelect}
+                onChange={(e) => handleCommuneSelectChange(e.target.value)}
                 className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-[5px] text-xs font-semibold text-slate-900 outline-none focus:border-indigo-700"
               >
                 {communes.map((c) => (
@@ -664,44 +1135,50 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
                   </option>
                 ))}
               </select>
+              {communeSelect === OTHER_OPTION_LABEL && (
+                <input
+                  type="text"
+                  required
+                  placeholder="Préciser la commune / ville..."
+                  value={customCommune}
+                  onChange={(e) => setCustomCommune(toTitleCaseWords(e.target.value))}
+                  className="w-full px-3 py-2 bg-white border border-indigo-400 rounded-[5px] text-xs font-medium text-slate-900"
+                />
+              )}
             </div>
 
-            <div>
-              <label className="block text-xs font-bold text-slate-700 uppercase mb-1.5">
-                Quartier <span className="text-rose-600">*</span>
+            <div className="space-y-2">
+              <label className="block text-xs font-bold text-slate-700 uppercase">
+                Quartier / Secteur <span className="text-rose-600">*</span>
               </label>
               <select
-                value={quartier}
-                onChange={(e) => handleQuartierChange(e.target.value)}
+                value={quartierSelect}
+                onChange={(e) => {
+                  setQuartierSelect(e.target.value);
+                  if (e.target.value !== OTHER_OPTION_LABEL) setCustomQuartier('');
+                }}
                 className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-[5px] text-xs font-semibold text-slate-900 outline-none focus:border-indigo-700"
               >
-                {quartiers.map((q) => (
+                {quartiersOptions.map((q) => (
                   <option key={q} value={q}>
                     {q}
                   </option>
                 ))}
               </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 uppercase mb-1.5">
-                Secteur <span className="text-rose-600">*</span>
-              </label>
-              <select
-                value={secteur}
-                onChange={(e) => setSecteur(e.target.value)}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-[5px] text-xs font-semibold text-slate-900 outline-none focus:border-indigo-700"
-              >
-                {secteurs.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
+              {quartierSelect === OTHER_OPTION_LABEL && (
+                <input
+                  type="text"
+                  required
+                  placeholder="Préciser le quartier / secteur..."
+                  value={customQuartier}
+                  onChange={(e) => setCustomQuartier(toTitleCaseWords(e.target.value))}
+                  className="w-full px-3 py-2 bg-white border border-indigo-400 rounded-[5px] text-xs font-medium text-slate-900"
+                />
+              )}
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className={accueilMode === 'express' ? 'sm:col-span-3' : ''}>
               <label className="block text-xs font-bold text-slate-700 uppercase mb-1.5">
                 Repère
@@ -773,17 +1250,18 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
           </div>
         </div>
 
-        {/* 4. Visite à domicile & Contexte d'arrivée (Accueil Long uniquement) */}
+        {/* 4. Disponibilité & 5. Contexte d'arrivée (Accueil Long uniquement) */}
         {accueilMode === 'long' && (
           <>
             <div className="bg-white rounded-[5px] p-5 border border-slate-200 shadow-2xs">
-              <h2 className="text-sm font-bold uppercase tracking-wider text-indigo-950 border-b border-slate-200 pb-2.5 mb-4">
-                4. Visite à Domicile
+              <h2 className="text-sm font-bold uppercase tracking-wider text-indigo-950 border-b border-slate-200 pb-2.5 mb-4 flex items-center space-x-2">
+                <Clock className="w-4 h-4" />
+                <span>4. Disponibilité (Contact à distance ou Rencontre)</span>
               </h2>
               <div className="space-y-4">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 uppercase mb-1.5">
-                    Peut-elle recevoir de la visite ?
+                    L'âme est-elle disposée à être contactée ou rencontrée ?
                   </label>
                   <div className="grid grid-cols-2 gap-2 max-w-xs">
                     <button
@@ -812,47 +1290,140 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
                 </div>
 
                 {canReceiveVisit ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-slate-50 p-3 rounded-[5px] border border-slate-200">
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
-                        Jour de visite souhaité
-                      </label>
-                      <select
-                        value={visitDay}
-                        onChange={(e) => setVisitDay(e.target.value)}
-                        className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-[5px] text-xs font-medium text-slate-900"
-                      >
-                        {daysOfWeek.map((d) => (
-                          <option key={d} value={d}>
-                            {d}
-                          </option>
-                        ))}
-                        <option value="En semaine">En semaine</option>
-                        <option value="Samedi ou Dimanche">Samedi ou Dimanche</option>
-                      </select>
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    {/* Période semaine */}
+                    <div className="bg-slate-50 p-3.5 rounded-[5px] border border-slate-200 space-y-3">
+                      <div className="text-xs font-bold text-indigo-950 uppercase">
+                        Période Semaine (Lundi au Vendredi)
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {WEEK_DAYS.map((day) => {
+                          const active = weekSlots.some((s) => s.day === day);
+                          return (
+                            <button
+                              key={day}
+                              type="button"
+                              onClick={() => toggleWeekDay(day)}
+                              className={`px-2.5 py-1 rounded-[5px] border text-xs font-bold ${
+                                active
+                                  ? 'bg-indigo-900 border-indigo-900 text-white'
+                                  : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                              }`}
+                            >
+                              {day}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {weekSlots.length > 0 && (
+                        <div className="space-y-2 pt-2 border-t border-slate-200">
+                          {weekSlots.map((slot) => (
+                            <div
+                              key={slot.day}
+                              className="flex flex-wrap items-center justify-between gap-2 bg-white p-2 rounded-[5px] border border-slate-200 text-xs"
+                            >
+                              <span className="font-bold text-slate-800 w-20">{slot.day}</span>
+                              <div className="flex items-center space-x-1.5">
+                                <span className="text-slate-500">De</span>
+                                <input
+                                  type="time"
+                                  value={timeFrToInput(slot.startTime)}
+                                  onChange={(e) =>
+                                    updateSlotTime('week', slot.day, 'startTime', e.target.value)
+                                  }
+                                  className="px-2 py-1 border border-slate-300 rounded-[5px] font-mono text-xs"
+                                />
+                                <span className="text-slate-500">à</span>
+                                <input
+                                  type="time"
+                                  value={timeFrToInput(slot.endTime)}
+                                  onChange={(e) =>
+                                    updateSlotTime('week', slot.day, 'endTime', e.target.value)
+                                  }
+                                  className="px-2 py-1 border border-slate-300 rounded-[5px] font-mono text-xs"
+                                />
+                              </div>
+                              <span className="font-mono text-[11px] font-bold text-indigo-900">
+                                {slot.startTime} - {slot.endTime}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
-                        Heure souhaitée
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="Ex: 16h00"
-                        value={visitTime}
-                        onChange={(e) => setVisitTime(e.target.value)}
-                        className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-[5px] text-xs font-medium text-slate-900"
-                      />
+
+                    {/* Période week-end */}
+                    <div className="bg-slate-50 p-3.5 rounded-[5px] border border-slate-200 space-y-3">
+                      <div className="text-xs font-bold text-indigo-950 uppercase">
+                        Période Week-end (Samedi, Dimanche)
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {WEEKEND_DAYS.map((day) => {
+                          const active = weekendSlots.some((s) => s.day === day);
+                          return (
+                            <button
+                              key={day}
+                              type="button"
+                              onClick={() => toggleWeekendDay(day)}
+                              className={`px-2.5 py-1 rounded-[5px] border text-xs font-bold ${
+                                active
+                                  ? 'bg-indigo-900 border-indigo-900 text-white'
+                                  : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                              }`}
+                            >
+                              {day}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {weekendSlots.length > 0 && (
+                        <div className="space-y-2 pt-2 border-t border-slate-200">
+                          {weekendSlots.map((slot) => (
+                            <div
+                              key={slot.day}
+                              className="flex flex-wrap items-center justify-between gap-2 bg-white p-2 rounded-[5px] border border-slate-200 text-xs"
+                            >
+                              <span className="font-bold text-slate-800 w-20">{slot.day}</span>
+                              <div className="flex items-center space-x-1.5">
+                                <span className="text-slate-500">De</span>
+                                <input
+                                  type="time"
+                                  value={timeFrToInput(slot.startTime)}
+                                  onChange={(e) =>
+                                    updateSlotTime('weekend', slot.day, 'startTime', e.target.value)
+                                  }
+                                  className="px-2 py-1 border border-slate-300 rounded-[5px] font-mono text-xs"
+                                />
+                                <span className="text-slate-500">à</span>
+                                <input
+                                  type="time"
+                                  value={timeFrToInput(slot.endTime)}
+                                  onChange={(e) =>
+                                    updateSlotTime('weekend', slot.day, 'endTime', e.target.value)
+                                  }
+                                  className="px-2 py-1 border border-slate-300 rounded-[5px] font-mono text-xs"
+                                />
+                              </div>
+                              <span className="font-mono text-[11px] font-bold text-indigo-900">
+                                {slot.startTime} - {slot.endTime}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </div>
                 ) : (
                   <div className="bg-amber-50 p-3 rounded-[5px] border border-amber-300">
                     <label className="block text-xs font-bold text-amber-950 uppercase mb-1">
-                      Motif du refus de visite <span className="text-rose-600">*</span>
+                      Motif d'indisponibilité <span className="text-rose-600">*</span>
                     </label>
                     <input
                       type="text"
                       required={!canReceiveVisit}
-                      placeholder="Ex: Contraintes professionnelles, préfère un appel..."
+                      placeholder="Ex: Contraintes professionnelles, voyage imminent..."
                       value={visitRefusalReason}
                       onChange={(e) => setVisitRefusalReason(e.target.value)}
                       className="w-full px-3 py-1.5 bg-white border border-amber-300 rounded-[5px] text-xs text-slate-900"
@@ -958,9 +1529,9 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
           </>
         )}
 
-        {/* 6. Vie spirituelle (Cascade) */}
-        <div className="bg-white rounded-[5px] p-5 border border-slate-200 shadow-2xs">
-          <h2 className="text-sm font-bold uppercase tracking-wider text-indigo-950 border-b border-slate-200 pb-2.5 mb-4">
+        {/* 6. Vie spirituelle (Cascade + Observation / Requête de prière) */}
+        <div className="bg-white rounded-[5px] p-5 border border-slate-200 shadow-2xs space-y-4">
+          <h2 className="text-sm font-bold uppercase tracking-wider text-indigo-950 border-b border-slate-200 pb-2.5">
             {accueilMode === 'long' ? '6. Vie Spirituelle' : '4. Vie Spirituelle'}
           </h2>
 
@@ -1099,9 +1670,24 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
               </>
             )}
           </div>
+
+          {accueilMode === 'long' && (
+            <div className="pt-2 border-t border-slate-100">
+              <label className="block text-xs font-bold text-slate-700 uppercase mb-1.5">
+                Observation / Requête de prière
+              </label>
+              <textarea
+                rows={3}
+                placeholder="Sujets de prière, besoins spirituels ou notes complémentaires recueillies lors de la réception..."
+                value={observation}
+                onChange={(e) => setObservation(e.target.value)}
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-[5px] text-xs text-slate-900 outline-none focus:bg-white focus:border-indigo-700"
+              />
+            </div>
+          )}
         </div>
 
-        {/* Consentements & Observation */}
+        {/* Consentements & Validation */}
         <div className="bg-white rounded-[5px] p-5 border border-slate-200 shadow-2xs space-y-4">
           <h2 className="text-sm font-bold uppercase tracking-wider text-indigo-950 border-b border-slate-200 pb-2.5">
             Consentements & Validation
@@ -1138,23 +1724,6 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
               </div>
             </label>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase mb-1.5">
-                  Date souhaitée du prochain contact
-                </label>
-                <input
-                  type="date"
-                  value={nextContactDate}
-                  onChange={(e) => setNextContactDate(e.target.value)}
-                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-[5px] text-xs"
-                />
-              </div>
-              <p className="text-[11px] text-slate-500 pb-2">
-                Une alerte de relance s’affichera dans l’application la veille de cette date.
-              </p>
-            </div>
-
             <label className="flex items-start space-x-3 p-3 bg-slate-50 border border-slate-200 rounded-[5px] cursor-pointer">
               <input
                 type="checkbox"
@@ -1173,27 +1742,13 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
             </label>
           </div>
 
-          {accueilMode === 'long' && (
-            <div>
-              <label className="block text-xs font-bold text-slate-700 uppercase mb-1.5">
-                Observation / Requête de prière
-              </label>
-              <textarea
-                rows={3}
-                placeholder="Notes complémentaires recueillies lors de la réception..."
-                value={observation}
-                onChange={(e) => setObservation(e.target.value)}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-[5px] text-xs text-slate-900 outline-none focus:bg-white focus:border-indigo-700"
-              />
-            </div>
-          )}
-
           <div className="text-xs text-slate-500 pt-1">
             Enregistré par :{' '}
             <strong className="text-slate-800">
               {currentHost ? `${currentHost.firstNames} ${currentHost.lastName}` : '-'}
             </strong>
             {currentHost?.phone && ` (${currentHost.phone})`}
+            {currentHost?.teamName && ` · Équipe : ${currentHost.teamName}`}
           </div>
         </div>
 
@@ -1219,7 +1774,7 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
 
           <button
             type="submit"
-            disabled={isSubmitting || Boolean(duplicateSoul)}
+            disabled={isSubmitting || isStrictDuplicate || (!isEditing && !hostHasTeam)}
             className="w-full sm:w-auto px-6 py-2.5 bg-indigo-900 hover:bg-indigo-800 text-white rounded-[5px] text-xs font-bold shadow-2xs transition disabled:opacity-50"
           >
             {isSubmitting
@@ -1245,8 +1800,8 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
               <strong>
                 {savedSoulModal.firstNames} {savedSoulModal.lastName}
               </strong>{' '}
-              ({savedSoulModal.commune} · {savedSoulModal.quartier} · {savedSoulModal.secteur}) a
-              bien été sauvegardé(e) en mode{' '}
+              ({savedSoulModal.commune} · {savedSoulModal.quartier}) a bien été sauvegardé(e) en
+              mode{' '}
               <strong>
                 {savedSoulModal.accueilMode === 'express' ? 'Accueil Express' : 'Accueil Long'}
               </strong>
@@ -1254,23 +1809,21 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
             </p>
 
             <div className="space-y-2">
-              <a
-                href={`https://wa.me/${cleanPhone(savedSoulModal.phoneNumber)}?text=${encodeURIComponent(
-                  `Chalom ${savedSoulModal.firstNames},\nNous vous remercions chaleureusement pour votre présence (${savedSoulModal.welcomeContextType}). Que Dieu vous bénisse abondamment !`
-                )}`}
-                target="_blank"
-                rel="noreferrer"
-                className="w-full flex items-center justify-center space-x-2 py-2 px-3 bg-emerald-700 hover:bg-emerald-800 text-white rounded-[5px] text-xs font-bold"
-              >
-                <Send className="w-3.5 h-3.5" />
-                <span>Message WhatsApp de Bienvenue</span>
-              </a>
+              {savedSoulModal.phoneReachable !== false && (
+                <a
+                  href={`https://wa.me/${cleanPhone(savedSoulModal.phoneNumber)}?text=${encodeURIComponent(
+                    `Chalom ${savedSoulModal.firstNames},\nNous vous remercions chaleureusement pour votre présence (${savedSoulModal.welcomeContextType}). Que Dieu vous bénisse abondamment !`
+                  )}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="w-full flex items-center justify-center space-x-2 py-2 px-3 bg-emerald-700 hover:bg-emerald-800 text-white rounded-[5px] text-xs font-bold"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>Message WhatsApp de Bienvenue</span>
+                </a>
+              )}
 
-              <div
-                className={`grid ${
-                  currentHost?.subRole === 'Invité' ? 'grid-cols-1' : 'grid-cols-2'
-                } gap-2 pt-1`}
-              >
+              <div className="grid grid-cols-2 gap-2 pt-1">
                 <button
                   type="button"
                   onClick={() => {
@@ -1285,18 +1838,16 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
                 >
                   {isEditing ? 'Continuer' : '+ Recevoir une autre Âme'}
                 </button>
-                {currentHost?.subRole !== 'Invité' && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSavedSoulModal(null);
-                      if (onSuccessNavigate) onSuccessNavigate();
-                    }}
-                    className="py-2 px-3 bg-indigo-900 hover:bg-indigo-800 text-white rounded-[5px] text-xs font-bold"
-                  >
-                    Voir Registre & Assignation
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSavedSoulModal(null);
+                    if (onSuccessNavigate) onSuccessNavigate();
+                  }}
+                  className="py-2 px-3 bg-indigo-900 hover:bg-indigo-800 text-white rounded-[5px] text-xs font-bold"
+                >
+                  Voir Registre & Assignation
+                </button>
               </div>
             </div>
           </div>

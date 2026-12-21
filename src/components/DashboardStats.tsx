@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { useChurch } from '../context/ChurchContext';
 import {
+  AGE_BRACKETS,
   ASSEMBLEE_DEPARTMENTS,
   DISCIPLESHIP_QUALITIES,
   frequencyToMonthlyScore,
@@ -8,7 +9,6 @@ import {
   WELCOME_CONTEXT_OPTIONS,
 } from '../data/churchConstants';
 import { isMonthlyReportLate } from '../utils/date';
-import { isGeneratedNoPhone } from '../utils/crypto';
 import { canViewIndividualHostStats } from '../utils/statisticsAccess';
 
 export const DashboardStats: React.FC = () => {
@@ -489,37 +489,37 @@ export const DashboardStats: React.FC = () => {
         </div>
       </div>
 
-      {/* Fourth row: Catégories, Contact & Contextes d'accueil */}
+      {/* Fourth row: Démographie (Sexe & Tranches d'âge) */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="bg-white p-5 rounded-[5px] border border-slate-300 space-y-3">
           <h2 className="text-sm font-bold uppercase tracking-wider text-indigo-950 border-b border-slate-200 pb-2">
-            Répartition par Catégorie & Contact
+            Répartition par Sexe & Contact
           </h2>
           <div className="grid grid-cols-2 gap-3 text-xs">
-            {(['HOMME', 'FEMME', 'JEUNE', 'ENFANT'] as const).map((cat) => {
-              const count = statsSouls.filter((s) => s.gender === cat).length;
-              return (
-                <div
-                  key={cat}
-                  className="p-2.5 bg-slate-50 border border-slate-200 rounded-[5px] flex items-center justify-between"
-                >
-                  <span className="text-slate-700 font-medium">{cat}</span>
-                  <strong className="font-mono tabular-nums text-indigo-950">
-                    {count} ({pct(count)}%)
-                  </strong>
-                </div>
-              );
-            })}
+            <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-[5px] flex items-center justify-between">
+              <span className="text-slate-700 font-medium">Masculin</span>
+              <strong className="font-mono tabular-nums text-indigo-950">
+                {statsSouls.filter((s) => s.gender === 'Masculin').length} (
+                {pct(statsSouls.filter((s) => s.gender === 'Masculin').length)}%)
+              </strong>
+            </div>
+            <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-[5px] flex items-center justify-between">
+              <span className="text-slate-700 font-medium">Féminin</span>
+              <strong className="font-mono tabular-nums text-indigo-950">
+                {statsSouls.filter((s) => s.gender === 'Féminin').length} (
+                {pct(statsSouls.filter((s) => s.gender === 'Féminin').length)}%)
+              </strong>
+            </div>
             <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-[5px] flex items-center justify-between">
               <span className="text-slate-700 font-medium">Joignables (Tél)</span>
               <strong className="font-mono tabular-nums text-emerald-800">
-                {statsSouls.filter((s) => !isGeneratedNoPhone(s.phoneNumber)).length}
+                {statsSouls.filter((s) => s.phoneReachable !== false).length}
               </strong>
             </div>
             <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-[5px] flex items-center justify-between">
               <span className="text-slate-700 font-medium">Non joignables (Provisoire)</span>
               <strong className="font-mono tabular-nums text-amber-800">
-                {statsSouls.filter((s) => isGeneratedNoPhone(s.phoneNumber)).length}
+                {statsSouls.filter((s) => s.phoneReachable === false).length}
               </strong>
             </div>
           </div>
@@ -527,30 +527,19 @@ export const DashboardStats: React.FC = () => {
 
         <div className="bg-white p-5 rounded-[5px] border border-slate-300 space-y-3">
           <h2 className="text-sm font-bold uppercase tracking-wider text-indigo-950 border-b border-slate-200 pb-2">
-            Répartition par Mode & Contexte d'accueil
+            Répartition par Tranche d'âge
           </h2>
-          <div className="grid grid-cols-2 gap-2 text-xs">
-            <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-[5px] flex items-center justify-between">
-              <span className="text-slate-700 font-medium">Accueil Long</span>
-              <strong className="font-mono tabular-nums text-indigo-950">
-                {statsSouls.filter((s) => s.accueilMode === 'long').length}
-              </strong>
-            </div>
-            <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-[5px] flex items-center justify-between">
-              <span className="text-slate-700 font-medium">Accueil Express</span>
-              <strong className="font-mono tabular-nums text-indigo-950">
-                {statsSouls.filter((s) => s.accueilMode === 'express').length}
-              </strong>
-            </div>
-            {WELCOME_CONTEXT_OPTIONS.map((ctx) => {
-              const count = statsSouls.filter((s) => s.welcomeContextType === ctx).length;
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
+            {AGE_BRACKETS.map((b) => {
+              const label = `${b.name}, ${b.rangeLabel}`;
+              const count = statsSouls.filter((s) => s.ageBracket === label).length;
               return (
                 <div
-                  key={ctx}
-                  className="p-2.5 bg-slate-50 border border-slate-200 rounded-[5px] flex items-center justify-between gap-1"
+                  key={b.name}
+                  className="p-2 bg-slate-50 border border-slate-200 rounded-[5px] flex items-center justify-between gap-1"
                 >
-                  <span className="text-slate-700 truncate" title={ctx}>
-                    {ctx}
+                  <span className="text-slate-700 truncate" title={label}>
+                    {b.name}
                   </span>
                   <strong className="font-mono tabular-nums text-indigo-950">{count}</strong>
                 </div>

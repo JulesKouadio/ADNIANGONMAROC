@@ -2,6 +2,7 @@ import {
   ContactFrequency,
   CourseProgress,
   DiscipleshipQuality,
+  ThirdPartyRelation,
   WelcomeContextType,
 } from '../types';
 
@@ -34,6 +35,11 @@ export const CLOSURE_REASONS: string[] = [
   'Autre',
 ];
 
+export const THIRD_PARTY_RELATIONS: ThirdPartyRelation[] = [
+  'Famille',
+  'Amis',
+  'Connaissances',
+];
 
 export const WEEK_DAYS: string[] = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi'];
 export const WEEKEND_DAYS: string[] = ['Samedi', 'Dimanche'];

@@ -17,17 +17,20 @@ import { CLOSURE_REASONS } from '../data/churchConstants';
 import {
   AccountRole,
   AccompanimentTeam,
+  CustomAlert,
   DiscipleshipInfo,
   FollowUpState,
   FollowUpReminder,
   HostSubRole,
   HostUser,
+  HumanSex,
   MonthlyFollowUp,
   NewSoul,
   ReportEditRequest,
   ReportEditUnlock,
   ReminderRecurrence,
   RexApproval,
+  SuspensionHistoryEntry,
 } from '../types';
 import {
   formatDateFr,
@@ -35,7 +38,13 @@ import {
   formatShortDateFr,
   parseDateTimestamp,
 } from '../utils/date';
-import { hashPassword, normalizePhone } from '../utils/crypto';
+import {
+  formatPhone10Digits,
+  generateNoPhoneCode,
+  hashPassword,
+  isGeneratedNoPhone,
+  normalizePhone,
+} from '../utils/crypto';
 
 const SESSION_HOST_ID_KEY = 'ad_niangon_maroc_session_host_id';
 const normalizeUser = (value: string) => value.trim().replace(/\s+/g, ' ').toLowerCase();
@@ -100,12 +109,29 @@ function hostFromData(id: string, raw: Record<string, unknown>): HostUser {
     lastName: raw.lastName,
     firstNames: raw.firstNames,
     phone: raw.phone,
+    gender: raw.gender === 'Masculin' || raw.gender === 'Féminin' ? raw.gender : undefined,
+    birthDateShort: typeof raw.birthDateShort === 'string' ? raw.birthDateShort : undefined,
+    commune: typeof raw.commune === 'string' ? raw.commune : undefined,
+    quartier: typeof raw.quartier === 'string' ? raw.quartier : undefined,
+    gps: typeof raw.gps === 'string' ? raw.gps : undefined,
     location: typeof raw.location === 'string' ? raw.location : undefined,
     role: raw.role as AccountRole,
     subRole: raw.subRole as HostSubRole,
     teamId: typeof raw.teamId === 'string' ? raw.teamId : undefined,
     teamName: typeof raw.teamName === 'string' ? raw.teamName : undefined,
     status: raw.status,
+    suspendedWithTeam: Boolean(raw.suspendedWithTeam),
+    suspensionCount: typeof raw.suspensionCount === 'number' ? raw.suspensionCount : 0,
+    reinstatementCount: typeof raw.reinstatementCount === 'number' ? raw.reinstatementCount : 0,
+    lastSuspendedAt: typeof raw.lastSuspendedAt === 'string' ? raw.lastSuspendedAt : undefined,
+    lastReinstatedAt: typeof raw.lastReinstatedAt === 'string' ? raw.lastReinstatedAt : undefined,
+    lastSuspensionReason:
+      typeof raw.lastSuspensionReason === 'string' ? raw.lastSuspensionReason : undefined,
+    lastReinstatementReason:
+      typeof raw.lastReinstatementReason === 'string' ? raw.lastReinstatementReason : undefined,
+    suspensionHistory: Array.isArray(raw.suspensionHistory)
+      ? (raw.suspensionHistory as SuspensionHistoryEntry[])
+      : [],
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt,
   };
@@ -120,6 +146,10 @@ function normalizeLegacySoul(raw: any, id: string): NewSoul {
     catechism: 'Non',
     isBaptized: false,
   };
+  const rawPhone = String(raw.phoneNumber || '').trim();
+  const safePhone = rawPhone || '00 00 00 00 00';
+  const safeNormPhone = normalizePhone(raw.normalizedPhone || safePhone) || '0000000000';
+  const rawDiscipolat = raw.discipolat || raw.discipulat;
 
   return {
     id,
@@ -128,10 +158,21 @@ function normalizeLegacySoul(raw: any, id: string): NewSoul {
     welcomeMeetingDay: raw.welcomeMeetingDay || '',
     receptionDate: raw.receptionDate || nowShort,
     gender: raw.gender,
+    birthDateShort: raw.birthDateShort || '',
+    ageBracket: raw.ageBracket || '',
     lastName: raw.lastName || '',
     firstNames: raw.firstNames || '',
-    phoneNumber: raw.phoneNumber || '',
-    normalizedPhone: raw.normalizedPhone || normalizePhone(raw.phoneNumber || ''),
+    phoneReachable:
+      raw.phoneReachable !== undefined
+        ? Boolean(raw.phoneReachable)
+        : !isGeneratedNoPhone(safePhone),
+    phoneOwnerType: raw.phoneOwnerType,
+    thirdPartyRelation: raw.thirdPartyRelation,
+    phoneNumber: safePhone,
+    normalizedPhone: safeNormPhone,
+    secondaryPhoneOwnerType: raw.secondaryPhoneOwnerType,
+    secondaryThirdPartyRelation: raw.secondaryThirdPartyRelation,
+    secondaryPhoneNumber: raw.secondaryPhoneNumber || '',
     commune: raw.commune || 'Yopougon',
     quartier: raw.quartier || raw.neighborhood || 'Maroc',
     secteur: raw.secteur || raw.neighborhood || 'Maroc Antenne',
@@ -139,6 +180,7 @@ function normalizeLegacySoul(raw: any, id: string): NewSoul {
     gps: raw.gps || '',
     stayDuration: raw.stayDuration || 'Permanent',
     canReceiveVisit: raw.canReceiveVisit !== undefined ? Boolean(raw.canReceiveVisit) : true,
+    availability: raw.availability,
     visitDay: raw.visitDay || '',
     visitTime: raw.visitTime || '',
     visitRefusalReason: raw.visitRefusalReason || '',
@@ -154,7 +196,7 @@ function normalizeLegacySoul(raw: any, id: string): NewSoul {
     consentToContactDateLong: raw.consentToContactDateLong || formatLongDateFr(raw.createdAt || new Date()),
     consentToRecord: raw.consentToRecord !== undefined ? Boolean(raw.consentToRecord) : true,
     recordedById: raw.recordedById || '',
-    recordedByName: raw.recordedByName || 'Hôte d\'accueil',
+    recordedByName: raw.recordedByName || "Hôte d'accueil",
     recordedByPhone: raw.recordedByPhone || '',
     observation: raw.observation || '',
     assignedTeamId: raw.assignedTeamId || '',
@@ -168,7 +210,7 @@ function normalizeLegacySoul(raw: any, id: string): NewSoul {
     closedAtDateLong: raw.closedAtDateLong || '',
     openedByName: raw.openedByName || '',
     openedAtDateLong: raw.openedAtDateLong || '',
-    discipolat: raw.discipolat ? { ...defaultDiscipolat, ...raw.discipolat } : defaultDiscipolat,
+    discipolat: rawDiscipolat ? { ...defaultDiscipolat, ...rawDiscipolat } : defaultDiscipolat,
     createdAt: raw.createdAt || new Date().toISOString(),
     updatedAt: raw.updatedAt || new Date().toISOString(),
   };
@@ -179,15 +221,31 @@ interface ChurchContextType {
   teams: AccompanimentTeam[];
   souls: NewSoul[];
   followUps: MonthlyFollowUp[];
+  alerts: CustomAlert[];
   followUpReminders: FollowUpReminder[];
   currentHost: HostUser | null;
   loading: boolean;
   syncError: string | null;
   clearSyncError: () => void;
 
-  // Auth
+  // Auth & Password self-management
+  checkLoginStatus: (username: string) => {
+    exists: boolean;
+    mustSetPassword: boolean;
+    suspended: boolean;
+    fullName?: string;
+    subRole?: string;
+  };
+  setupFirstPassword: (username: string, newPassword: string) => Promise<HostUser>;
   login: (username: string, password: string) => Promise<HostUser>;
   logout: () => void;
+  changeOwnPassword: (currentPassword: string, newPassword: string) => Promise<void>;
+  recoverPassword: (input: {
+    username: string;
+    lastName: string;
+    phone: string;
+    newPassword: string;
+  }) => Promise<void>;
 
   // Host & Team mutations
   createHost: (input: {
@@ -196,7 +254,12 @@ interface ChurchContextType {
     lastName: string;
     firstNames: string;
     phone: string;
-    location: string;
+    gender?: HumanSex;
+    birthDateShort?: string;
+    commune?: string;
+    quartier?: string;
+    gps?: string;
+    location?: string;
     role: AccountRole;
     subRole: HostSubRole;
     teamId?: string;
@@ -206,15 +269,21 @@ interface ChurchContextType {
     updates: Partial<Omit<HostUser, 'id' | 'createdAt'>> & { newPassword?: string }
   ) => Promise<void>;
   deleteHost: (hostId: string) => Promise<void>;
+  suspendHost: (hostId: string, reason: string) => Promise<void>;
+  reinstateHost: (hostId: string, reason: string) => Promise<void>;
   transferPrincipalAuthority: (targetHostId: string) => Promise<void>;
   createTeam: (name: string, leaderId: string) => Promise<string>;
   updateTeam: (
     teamId: string,
     updates: { name?: string; leaderId?: string; status?: 'active' | 'suspended' }
   ) => Promise<void>;
+  suspendTeam: (teamId: string, reason: string) => Promise<void>;
+  reinstateTeam: (teamId: string, reason: string) => Promise<void>;
+  assignHostToTeam: (hostId: string, teamId: string) => Promise<void>;
 
   // Soul mutations
   findSoulByPhone: (phone: string, excludeSoulId?: string) => NewSoul | undefined;
+  generateProvisionalPhone: () => string;
   addNewSoul: (
     data: Omit<NewSoul, 'id' | 'createdAt' | 'updatedAt' | 'normalizedPhone' | 'followUpState'>
   ) => Promise<string>;
@@ -247,6 +316,18 @@ interface ChurchContextType {
   completeFollowUpReminder: (id: string) => Promise<void>;
   deactivateFollowUpReminder: (id: string) => Promise<void>;
 
+  // Custom Alerts
+  createCustomAlert: (input: {
+    soulId: string;
+    soulName: string;
+    teamId?: string;
+    title: string;
+    dueDateIso: string;
+    dueTime: string;
+  }) => Promise<string>;
+  toggleCustomAlertDone: (alertId: string) => Promise<void>;
+  deleteCustomAlert: (alertId: string) => Promise<void>;
+
   // Export
   exportSoulsToCsv: (list?: NewSoul[]) => void;
 }
@@ -258,12 +339,14 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [teams, setTeams] = useState<AccompanimentTeam[]>([]);
   const [souls, setSouls] = useState<NewSoul[]>([]);
   const [followUps, setFollowUps] = useState<MonthlyFollowUp[]>([]);
+  const [alerts, setAlerts] = useState<CustomAlert[]>([]);
   const [followUpReminders, setFollowUpReminders] = useState<FollowUpReminder[]>([]);
 
   const [hostsLoaded, setHostsLoaded] = useState(false);
   const [teamsLoaded, setTeamsLoaded] = useState(false);
   const [soulsLoaded, setSoulsLoaded] = useState(false);
   const [followUpsLoaded, setFollowUpsLoaded] = useState(false);
+  const [alertsLoaded, setAlertsLoaded] = useState(false);
   const [followUpRemindersLoaded, setFollowUpRemindersLoaded] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
 
@@ -376,6 +459,31 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return () => unsub();
   }, []);
 
+  // Sync custom alerts
+  useEffect(() => {
+    setAlertsLoaded(false);
+    const unsub = onSnapshot(
+      collection(db, 'alerts'),
+      (snapshot) => {
+        const fetched: CustomAlert[] = snapshot.docs.map((d) => ({
+          ...(d.data() as CustomAlert),
+          id: d.id,
+        }));
+        fetched.sort((a, b) =>
+          `${a.dueDateIso} ${a.dueTime}`.localeCompare(`${b.dueDateIso} ${b.dueTime}`)
+        );
+        setAlerts(fetched);
+        setAlertsLoaded(true);
+      },
+      (error) => {
+        console.warn('Synchronisation des alertes indisponible:', error.message);
+        setAlerts([]);
+        setAlertsLoaded(true);
+      }
+    );
+    return () => unsub();
+  }, []);
+
   // Sync reminders (gracefully degrades if live rules don't include followUpReminders yet)
   useEffect(() => {
     if (!loggedHostId) {
@@ -431,6 +539,7 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     teamsLoaded &&
     soulsLoaded &&
     followUpsLoaded &&
+    alertsLoaded &&
     followUpRemindersLoaded
   );
 
@@ -471,11 +580,119 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return matched;
   };
 
+  const checkLoginStatus = (username: string) => {
+    const clean = normalizeUser(username);
+    const matched = hosts.find((h) => normalizeUser(h.username) === clean);
+    if (!matched) {
+      return { exists: false, mustSetPassword: false, suspended: false };
+    }
+    return {
+      exists: true,
+      mustSetPassword: Boolean(matched.mustSetPassword),
+      suspended: matched.status === 'suspended',
+      fullName: `${matched.firstNames} ${matched.lastName}`,
+      subRole: matched.subRole,
+    };
+  };
+
+  const setupFirstPassword = async (username: string, newPassword: string): Promise<HostUser> => {
+    const clean = normalizeUser(username);
+    const matched = hosts.find((h) => normalizeUser(h.username) === clean);
+    if (!matched) {
+      throw new Error("Nom d'utilisateur introuvable.");
+    }
+    if (matched.status === 'suspended') {
+      throw new Error('Ce compte est suspendu. Contactez un Responsable.');
+    }
+    if (newPassword.trim().length < 4) {
+      throw new Error('Le mot de passe doit contenir au moins 4 caractères.');
+    }
+    const pwHash = await hashPassword(newPassword.trim());
+    const nowIso = new Date().toISOString();
+    try {
+      await updateDoc(doc(db, 'hosts', matched.id), {
+        passwordHash: pwHash,
+        mustSetPassword: false,
+        updatedAt: nowIso,
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `hosts/${matched.id}`);
+    }
+    setLoggedHostId(matched.id);
+    try {
+      localStorage.setItem(SESSION_HOST_ID_KEY, matched.id);
+    } catch {}
+    return { ...matched, passwordHash: pwHash, mustSetPassword: false };
+  };
+
   const logout = () => {
     setLoggedHostId(null);
     try {
       localStorage.removeItem(SESSION_HOST_ID_KEY);
     } catch {}
+  };
+
+  const changeOwnPassword = async (currentPassword: string, newPassword: string) => {
+    if (!currentHost) throw new Error('Non connecté.');
+    const curHash = await hashPassword(currentPassword.trim());
+    if (!currentHost.passwordHash || curHash !== currentHost.passwordHash) {
+      throw new Error('Le mot de passe actuel est incorrect.');
+    }
+    if (newPassword.trim().length < 4) {
+      throw new Error('Le nouveau mot de passe doit contenir au moins 4 caractères.');
+    }
+    const nextHash = await hashPassword(newPassword.trim());
+    try {
+      await updateDoc(doc(db, 'hosts', currentHost.id), {
+        passwordHash: nextHash,
+        mustSetPassword: false,
+        updatedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `hosts/${currentHost.id}`);
+    }
+  };
+
+  const recoverPassword: ChurchContextType['recoverPassword'] = async ({
+    username,
+    lastName,
+    phone,
+    newPassword,
+  }) => {
+    if (newPassword.trim().length < 4) {
+      throw new Error('Le nouveau mot de passe doit contenir au moins 4 caractères.');
+    }
+    const snap = await getDocs(collection(db, 'hosts'));
+    const liveHosts = snap.docs.map((d) =>
+      hostFromData(d.id, d.data() as Record<string, unknown>)
+    );
+    const cleanUser = normalizeUser(username);
+    const cleanLast = lastName.trim().toUpperCase();
+    const normPhone = normalizePhone(phone);
+    const matched = liveHosts.find(
+      (h) =>
+        normalizeUser(h.username) === cleanUser &&
+        h.lastName.trim().toUpperCase() === cleanLast &&
+        normalizePhone(h.phone) === normPhone
+    );
+    if (!matched) {
+      throw new Error(
+        "Aucune correspondance trouvée avec ce nom d'utilisateur, nom de famille et numéro de téléphone. Contactez un Responsable si besoin."
+      );
+    }
+    if (matched.status === 'suspended') {
+      throw new Error('Ce compte est suspendu. Veuillez contacter un Responsable.');
+    }
+    const nextHash = await hashPassword(newPassword.trim());
+    try {
+      await updateDoc(doc(db, 'hosts', matched.id), {
+        passwordHash: nextHash,
+        mustSetPassword: false,
+        updatedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `hosts/${matched.id}`);
+    }
   };
 
   // Host & Team mutations
@@ -512,6 +729,16 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const hostId = 'host_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
     const nowIso = new Date().toISOString();
     const pwHash = await hashPassword(input.password.trim());
+    const formattedPhone = formatPhone10Digits(input.phone);
+    const phoneToSave =
+      normalizePhone(formattedPhone).length === 10 ? formattedPhone : input.phone.trim();
+    const communeTrim = input.commune?.trim() || '';
+    const quartierTrim = input.quartier?.trim() || '';
+    const computedLocation =
+      communeTrim && quartierTrim
+        ? `${communeTrim} · ${quartierTrim}`
+        : input.location?.trim() || '';
+
     const payload: HostUser = stripUndefined({
       id: hostId,
       username: cleanUsername,
@@ -519,13 +746,21 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       mustSetPassword: false,
       lastName: input.lastName.trim().toUpperCase(),
       firstNames: input.firstNames.trim(),
-      phone: input.phone.trim(),
-      location: input.location.trim(),
+      phone: phoneToSave,
+      gender: input.gender,
+      birthDateShort: input.birthDateShort,
+      commune: communeTrim || undefined,
+      quartier: quartierTrim || undefined,
+      gps: input.gps?.trim() || undefined,
+      location: computedLocation,
       role: input.role,
       subRole: input.subRole,
       teamId: input.teamId || '',
       teamName: team?.name || '',
       status: 'active',
+      suspensionCount: 0,
+      reinstatementCount: 0,
+      suspensionHistory: [],
       createdAt: nowIso,
       updatedAt: nowIso,
     });
@@ -606,13 +841,22 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const nowIso = new Date().toISOString();
     const { newPassword: _newPassword, ...restUpdates } = updates;
+    const nextCommune = updates.commune !== undefined ? updates.commune : target.commune;
+    const nextQuartier = updates.quartier !== undefined ? updates.quartier : target.quartier;
+    const nextLocation =
+      nextCommune && nextQuartier
+        ? `${nextCommune} · ${nextQuartier}`
+        : updates.location !== undefined
+        ? updates.location
+        : target.location || '';
     const merged: HostUser = stripUndefined({
       ...target,
       ...restUpdates,
+      location: nextLocation,
       passwordHash: nextPasswordHash,
       mustSetPassword: false,
       teamId: nextTeamId || '',
-      teamName: nextTeam?.name || '',
+      teamName: nextTeam ? nextTeam.name : updates.teamName !== undefined ? updates.teamName : '',
       updatedAt: nowIso,
     });
 
@@ -624,8 +868,8 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const deleteHost: ChurchContextType['deleteHost'] = async (hostId) => {
-    if (!currentHost || currentHost.role !== 'Responsable') {
-      throw new Error('Seul un Responsable peut supprimer un hôte.');
+    if (!currentHost || (currentHost.role !== 'Responsable' && currentHost.role !== "Chef d'équipe")) {
+      throw new Error("Droits insuffisants pour supprimer un hôte d'accueil.");
     }
 
     const target = hosts.find((h) => h.id === hostId);
@@ -635,6 +879,12 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
     if (target.id === currentHost.id) {
       throw new Error('Vous ne pouvez pas supprimer votre propre compte.');
+    }
+    if (
+      currentHost.role === "Chef d'équipe" &&
+      (target.teamId !== currentHost.teamId || target.role !== 'Accompagnateur')
+    ) {
+      throw new Error("Un Chef d'équipe ne peut supprimer que les Accompagnateurs de sa propre équipe.");
     }
 
     const ledTeam = teams.find((team) => team.leaderId === hostId);
@@ -649,6 +899,55 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `hosts/${hostId}`);
     }
+  };
+
+  const suspendHost = async (hostId: string, reason: string) => {
+    if (!reason.trim()) throw new Error('Un motif est obligatoire pour suspendre un hôte.');
+    const target = hosts.find((h) => h.id === hostId);
+    if (!target) throw new Error('Hôte introuvable.');
+    if (target.subRole === 'Responsable principal') {
+      throw new Error('Impossible de suspendre le Responsable principal.');
+    }
+    const dateLong = formatLongDateFr(new Date());
+    const byName = currentHost ? `${currentHost.firstNames} ${currentHost.lastName}` : 'Responsable';
+    const entry: SuspensionHistoryEntry = {
+      action: 'suspended',
+      reason: reason.trim(),
+      dateLong,
+      byName,
+    };
+    const nextHistory = [...(target.suspensionHistory || []), entry].slice(-50);
+    await updateHost(hostId, {
+      status: 'suspended',
+      suspendedWithTeam: false,
+      suspensionCount: (target.suspensionCount || 0) + 1,
+      lastSuspendedAt: dateLong,
+      lastSuspensionReason: reason.trim(),
+      suspensionHistory: nextHistory,
+    });
+  };
+
+  const reinstateHost = async (hostId: string, reason: string) => {
+    if (!reason.trim()) throw new Error('Un motif est obligatoire pour rétablir un hôte.');
+    const target = hosts.find((h) => h.id === hostId);
+    if (!target) throw new Error('Hôte introuvable.');
+    const dateLong = formatLongDateFr(new Date());
+    const byName = currentHost ? `${currentHost.firstNames} ${currentHost.lastName}` : 'Responsable';
+    const entry: SuspensionHistoryEntry = {
+      action: 'reinstated',
+      reason: reason.trim(),
+      dateLong,
+      byName,
+    };
+    const nextHistory = [...(target.suspensionHistory || []), entry].slice(-50);
+    await updateHost(hostId, {
+      status: 'active',
+      suspendedWithTeam: false,
+      reinstatementCount: (target.reinstatementCount || 0) + 1,
+      lastReinstatedAt: dateLong,
+      lastReinstatementReason: reason.trim(),
+      suspensionHistory: nextHistory,
+    });
   };
 
   const transferPrincipalAuthority = async (targetHostId: string) => {
@@ -1529,6 +1828,185 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     URL.revokeObjectURL(url);
   };
 
+  const suspendTeam = async (teamId: string, reason: string) => {
+    if (!reason.trim()) throw new Error('Un motif est obligatoire pour suspendre une équipe.');
+    const existing = teams.find((t) => t.id === teamId);
+    if (!existing) throw new Error('Équipe introuvable.');
+    const nowIso = new Date().toISOString();
+    const dateLong = formatLongDateFr(new Date());
+    const byName = currentHost ? `${currentHost.firstNames} ${currentHost.lastName}` : 'Responsable';
+    const entry: SuspensionHistoryEntry = {
+      action: 'suspended',
+      reason: reason.trim(),
+      dateLong,
+      byName,
+    };
+    const nextTeam: AccompanimentTeam = stripUndefined({
+      ...existing,
+      status: 'suspended',
+      suspensionCount: (existing.suspensionCount || 0) + 1,
+      lastSuspendedAt: dateLong,
+      lastSuspensionReason: reason.trim(),
+      suspensionHistory: [...(existing.suspensionHistory || []), entry].slice(-50),
+      updatedAt: nowIso,
+    });
+    try {
+      await setDoc(doc(db, 'teams', teamId), nextTeam);
+      const members = hosts.filter(
+        (h) => h.teamId === teamId && h.subRole !== 'Responsable principal'
+      );
+      for (const m of members) {
+        if (m.status === 'active') {
+          const memberEntry: SuspensionHistoryEntry = {
+            action: 'suspended',
+            reason: `Suspension équipe (${existing.name}) : ${reason.trim()}`,
+            dateLong,
+            byName,
+          };
+          await setDoc(
+            doc(db, 'hosts', m.id),
+            stripUndefined({
+              ...m,
+              status: 'suspended',
+              suspendedWithTeam: true,
+              suspensionCount: (m.suspensionCount || 0) + 1,
+              lastSuspendedAt: dateLong,
+              lastSuspensionReason: memberEntry.reason,
+              suspensionHistory: [...(m.suspensionHistory || []), memberEntry].slice(-50),
+              updatedAt: nowIso,
+            })
+          );
+        }
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `teams/${teamId}`);
+    }
+  };
+
+  const reinstateTeam = async (teamId: string, reason: string) => {
+    if (!reason.trim()) throw new Error('Un motif est obligatoire pour rétablir une équipe.');
+    const existing = teams.find((t) => t.id === teamId);
+    if (!existing) throw new Error('Équipe introuvable.');
+    const nowIso = new Date().toISOString();
+    const dateLong = formatLongDateFr(new Date());
+    const byName = currentHost ? `${currentHost.firstNames} ${currentHost.lastName}` : 'Responsable';
+    const entry: SuspensionHistoryEntry = {
+      action: 'reinstated',
+      reason: reason.trim(),
+      dateLong,
+      byName,
+    };
+    const nextTeam: AccompanimentTeam = stripUndefined({
+      ...existing,
+      status: 'active',
+      reinstatementCount: (existing.reinstatementCount || 0) + 1,
+      lastReinstatedAt: dateLong,
+      lastReinstatementReason: reason.trim(),
+      suspensionHistory: [...(existing.suspensionHistory || []), entry].slice(-50),
+      updatedAt: nowIso,
+    });
+    try {
+      await setDoc(doc(db, 'teams', teamId), nextTeam);
+      const members = hosts.filter(
+        (h) => h.teamId === teamId && h.status === 'suspended' && h.suspendedWithTeam
+      );
+      for (const m of members) {
+        const memberEntry: SuspensionHistoryEntry = {
+          action: 'reinstated',
+          reason: `Rétablissement équipe (${existing.name}) : ${reason.trim()}`,
+          dateLong,
+          byName,
+        };
+        await setDoc(
+          doc(db, 'hosts', m.id),
+          stripUndefined({
+            ...m,
+            status: 'active',
+            suspendedWithTeam: false,
+            reinstatementCount: (m.reinstatementCount || 0) + 1,
+            lastReinstatedAt: dateLong,
+            lastReinstatementReason: memberEntry.reason,
+            suspensionHistory: [...(m.suspensionHistory || []), memberEntry].slice(-50),
+            updatedAt: nowIso,
+          })
+        );
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `teams/${teamId}`);
+    }
+  };
+
+  const assignHostToTeam = async (hostId: string, teamId: string) => {
+    const target = hosts.find((h) => h.id === hostId);
+    if (!target) throw new Error('Hôte introuvable.');
+    if (!teamId) {
+      const leadingTeam = teams.find((t) => t.leaderId === hostId);
+      if (leadingTeam) {
+        throw new Error(
+          `${target.firstNames} ${target.lastName} est Chef de l'équipe "${leadingTeam.name}". Changez d'abord le Chef d'équipe.`
+        );
+      }
+      await updateHost(hostId, { teamId: '', teamName: '' });
+      return;
+    }
+    const team = teams.find((t) => t.id === teamId);
+    if (!team) throw new Error('Équipe introuvable.');
+    await updateHost(hostId, { teamId: team.id, teamName: team.name });
+  };
+
+  const generateProvisionalPhone = () => {
+    return generateNoPhoneCode(souls.map((s) => s.normalizedPhone));
+  };
+
+  const createCustomAlert: ChurchContextType['createCustomAlert'] = async (input) => {
+    if (!currentHost) throw new Error('Non connecté.');
+    if (!input.title.trim()) throw new Error("Le libellé de l'alerte est obligatoire.");
+
+    const alertId = 'alert_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+    const nowIso = new Date().toISOString();
+    const payload: CustomAlert = stripUndefined({
+      id: alertId,
+      soulId: input.soulId,
+      soulName: input.soulName,
+      hostId: currentHost.id,
+      hostName: `${currentHost.firstNames} ${currentHost.lastName}`,
+      teamId: input.teamId || currentHost.teamId || '',
+      title: input.title.trim(),
+      dueDateIso: input.dueDateIso,
+      dueTime: input.dueTime,
+      isDone: false,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+    try {
+      await setDoc(doc(db, 'alerts', alertId), payload);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `alerts/${alertId}`);
+    }
+    return alertId;
+  };
+
+  const toggleCustomAlertDone = async (alertId: string) => {
+    const target = alerts.find((a) => a.id === alertId);
+    if (!target) return;
+    try {
+      await updateDoc(doc(db, 'alerts', alertId), {
+        isDone: !target.isDone,
+        updatedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `alerts/${alertId}`);
+    }
+  };
+
+  const deleteCustomAlert = async (alertId: string) => {
+    try {
+      await deleteDoc(doc(db, 'alerts', alertId));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `alerts/${alertId}`);
+    }
+  };
+
   return (
     <ChurchContext.Provider
       value={{
@@ -1536,20 +2014,31 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         teams,
         souls,
         followUps,
+        alerts,
         followUpReminders,
         currentHost,
         loading,
         syncError,
         clearSyncError,
+        checkLoginStatus,
+        setupFirstPassword,
         login,
         logout,
+        changeOwnPassword,
+        recoverPassword,
         createHost,
         updateHost,
         deleteHost,
+        suspendHost,
+        reinstateHost,
         transferPrincipalAuthority,
         createTeam,
         updateTeam,
+        suspendTeam,
+        reinstateTeam,
+        assignHostToTeam,
         findSoulByPhone,
+        generateProvisionalPhone,
         addNewSoul,
         updateSoul,
         deleteSoul,
@@ -1567,6 +2056,9 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         createFollowUpReminder,
         completeFollowUpReminder,
         deactivateFollowUpReminder,
+        createCustomAlert,
+        toggleCustomAlertDone,
+        deleteCustomAlert,
         exportSoulsToCsv,
       }}
     >

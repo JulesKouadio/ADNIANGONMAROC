@@ -83,7 +83,8 @@ export const SoulsList: React.FC<SoulsListProps> = ({
         soul.phoneNumber.includes(q) ||
         soul.commune.toLowerCase().includes(q) ||
         soul.quartier.toLowerCase().includes(q) ||
-        soul.secteur.toLowerCase().includes(q) ||
+        (soul.secteur || '').toLowerCase().includes(q) ||
+        (soul.ageBracket || '').toLowerCase().includes(q) ||
         (soul.addressLandmark && soul.addressLandmark.toLowerCase().includes(q)) ||
         (soul.assignedTeamName && soul.assignedTeamName.toLowerCase().includes(q)) ||
         (soul.assignedAccompagnateurName &&

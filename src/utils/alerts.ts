@@ -1,4 +1,4 @@
-import { HostUser, MonthlyFollowUp, NewSoul } from '../types';
+import { CustomAlert, HostUser, MonthlyFollowUp, NewSoul } from '../types';
 import { frequencyToMonthlyScore } from '../data/churchConstants';
 import { getDayNameFr, getTomorrowDayNameFr, parseDateObject } from './date';
 
@@ -36,6 +36,26 @@ export const isSoulVisibleForHostFollowUp = (
   return false;
 };
 
+export const isCustomAlertVisibleForHost = (
+  alert: CustomAlert,
+  host: HostUser | null,
+  souls: NewSoul[]
+): boolean => {
+  if (!host) return false;
+  if (host.role === 'Responsable') return true;
+  if (host.role === "Chef d'équipe") {
+    if (alert.hostId === host.id) return true;
+    if (host.teamId && alert.teamId === host.teamId) return true;
+    const soul = souls.find((s) => s.id === alert.soulId);
+    return Boolean(soul && host.teamId && soul.assignedTeamId === host.teamId);
+  }
+  if (host.role === 'Accompagnateur') {
+    if (alert.hostId === host.id) return true;
+    const soul = souls.find((s) => s.id === alert.soulId);
+    return Boolean(soul && soul.assignedAccompagnateurId === host.id);
+  }
+  return false;
+};
 
 export const computeAutomatedAlerts = (
   souls: NewSoul[],
@@ -87,16 +107,25 @@ export const computeAutomatedAlerts = (
     }
 
     // 2. Disponibilité : Alerter 24h avant le jour communiqué par l'âme
-    if (soul.canReceiveVisit !== false && soul.visitDay) {
+    if (soul.canReceiveVisit !== false) {
+      const allSlots = [
+        ...(soul.availability?.weekSlots || []),
+        ...(soul.availability?.weekendSlots || []),
+      ];
+      const matchingSlot = allSlots.find((slot) => slot.day === tomorrowDay);
       const legacyMatches =
-        soul.visitDay === tomorrowDay ||
-        (soul.visitDay === 'En semaine' &&
-          ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi'].includes(tomorrowDay)) ||
-        (soul.visitDay === 'Samedi ou Dimanche' &&
-          ['Samedi', 'Dimanche'].includes(tomorrowDay));
+        allSlots.length === 0 &&
+        soul.visitDay &&
+        (soul.visitDay === tomorrowDay ||
+          (soul.visitDay === 'En semaine' &&
+            ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi'].includes(tomorrowDay)) ||
+          (soul.visitDay === 'Samedi ou Dimanche' &&
+            ['Samedi', 'Dimanche'].includes(tomorrowDay)));
 
-      if (legacyMatches) {
-        const intervalTxt = `${tomorrowDay} (${soul.visitTime || 'Horaire non précisé'})`;
+      if (matchingSlot || legacyMatches) {
+        const intervalTxt = matchingSlot
+          ? `${matchingSlot.day} de ${matchingSlot.startTime} à ${matchingSlot.endTime}`
+          : `${tomorrowDay} (${soul.visitTime || 'Horaire non précisé'})`;
         result.push({
           id: `auto_avail_${soul.id}`,
           type: 'availability_24h',

@@ -76,8 +76,9 @@ function AppContent() {
     return <LoginScreen />;
   }
 
+  const isGuest = currentHost.role === 'Invité';
   const activeView =
-    currentHost.subRole === 'Invité' && activeTab !== 'stats' ? 'register' : activeTab;
+    isGuest && activeTab !== 'stats' ? 'register' : activeTab;
 
   const handleOpenEditSoul = (soul: NewSoul) => {
     setEditingSoul(soul);
@@ -94,11 +95,16 @@ function AppContent() {
       <Navbar
         activeTab={activeView}
         setActiveTab={(tab) => {
-          if (currentHost.subRole === 'Invité' && tab !== 'register' && tab !== 'stats') return;
+          if (isGuest && tab !== 'register' && tab !== 'stats') return;
           if (tab !== 'register') {
             setEditingSoul(null);
           }
           setActiveTab(tab);
+        }}
+        onOpenFollowUpSoul={(soulId) => {
+          if (isGuest) return;
+          setFocusedFollowUpSoulId(soulId);
+          setActiveTab('followup');
         }}
       />
 
