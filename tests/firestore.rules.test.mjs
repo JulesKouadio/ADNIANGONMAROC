@@ -32,6 +32,74 @@ const profile = (role, subRole, teamId = '') => ({
 const userDb = (uid, role, subRole, teamId = '') =>
   testEnv.authenticatedContext(uid, { role, subRole, teamId }).firestore();
 
+const validSoul = (overrides = {}) => ({
+  id: 'soul-fixture',
+  accueilMode: 'express',
+  welcomeContextType: 'Culte',
+  welcomeMeetingDay: '',
+  receptionDate: '18/12/2026',
+  gender: 'Masculin',
+  birthDateShort: '',
+  ageBracket: '',
+  lastName: 'Test',
+  firstNames: 'Soul',
+  phoneReachable: true,
+  phoneOwnerType: 'Personnel',
+  phoneNumber: '00000000',
+  normalizedPhone: '00000000',
+  secondaryPhoneNumber: '',
+  commune: 'Abidjan',
+  quartier: 'Test',
+  secteur: 'Test',
+  addressLandmark: '',
+  gps: '',
+  stayDuration: '',
+  canReceiveVisit: false,
+  availability: {},
+  visitDay: '',
+  visitTime: '',
+  visitRefusalReason: '',
+  nextContactDate: '2026-12-19',
+  arrivalContext: 'Librement',
+  arrivalSubContext: '',
+  arrivalReferrerName: '',
+  isChristian: false,
+  isAssemblyMember: false,
+  isBaptized: false,
+  isActiveInDepartment: false,
+  consentToContact: true,
+  consentToContactDateLong: '2026-12-18T00:00:00.000Z',
+  consentToRecord: true,
+  recordedById: 'fixture-host',
+  recordedByName: 'Fixture Host',
+  recordedByPhone: '',
+  observation: '',
+  discipolat: {},
+  followUpState: 'en_attente_decision',
+  createdAt: '2026-12-18T00:00:00.000Z',
+  updatedAt: '2026-12-18T00:00:00.000Z',
+  ...overrides,
+});
+
+const validFollowUp = (overrides = {}) => ({
+  soulId: 'soul-a',
+  soulName: 'Test Soul',
+  teamId: 'team-a',
+  teamName: 'Team A',
+  accompagnateurId: 'accomp-a',
+  accompagnateurName: 'Accompagnateur A',
+  year: 2026,
+  month: 12,
+  contactFrequency: '0/M',
+  plefP: 0,
+  plefL: 0,
+  plefE: 0,
+  plefF: 0,
+  createdAt: '2026-12-18T00:00:00.000Z',
+  updatedAt: '2026-12-18T00:00:00.000Z',
+  ...overrides,
+});
+
 async function seedData() {
   const now = new Date();
   const currentYear = now.getFullYear();
@@ -273,31 +341,25 @@ test('allows an authenticated Responsable to update the reported soul', async ()
 test('lets an Invité register a soul but not assign it', async () => {
   const db = userDb('invite', 'Invité', 'Invité', 'team-a');
   await assertSucceeds(
-    setDoc(doc(db, 'newSouls', 'guest-created'), {
-      recordedById: 'invite',
-      followUpState: 'en_attente_decision',
-      assignedTeamId: '',
-      assignedAccompagnateurId: '',
-      assignedAccompagnateurName: '',
-    })
+    setDoc(doc(db, 'newSouls', 'guest-created'),
+      validSoul({ recordedById: 'invite' }))
   );
   await assertFails(
     updateDoc(doc(db, 'newSouls', 'guest-created'), {
       assignedAccompagnateurId: 'accomp-a',
     })
   );
+  await assertFails(
+    setDoc(doc(db, 'newSouls', 'invalid-created'),
+      validSoul({ recordedById: 'invite', isChristian: 'yes' }))
+  );
 });
 
 test('blocks reception registration for an Accompagnateur without a team', async () => {
   const db = userDb('accomp-unassigned', 'Accompagnateur', 'Accompagnateur');
   await assertFails(
-    setDoc(doc(db, 'newSouls', 'unassigned-created'), {
-      recordedById: 'accomp-unassigned',
-      followUpState: 'en_attente_decision',
-      assignedTeamId: '',
-      assignedAccompagnateurId: '',
-      assignedAccompagnateurName: '',
-    })
+    setDoc(doc(db, 'newSouls', 'unassigned-created'),
+      validSoul({ recordedById: 'accomp-unassigned' }))
   );
 });
 
@@ -348,6 +410,13 @@ test('allows only the assigned accompanier to update a soul’s discipleship', a
     })
   );
 
+  await assertFails(
+    updateDoc(doc(ownerDb, 'newSouls', 'soul-a'), { discipolat: 'invalid' })
+  );
+  await assertFails(
+    updateDoc(doc(ownerDb, 'newSouls', 'soul-a'), { isChristian: 'yes' })
+  );
+
   const otherDb = userDb('accomp-b', 'Accompagnateur', 'Accompagnateur', 'team-b');
   await assertFails(
     updateDoc(doc(otherDb, 'newSouls', 'soul-a'), {
@@ -367,18 +436,18 @@ test('limits an Accompagnateur to their own follow-ups', async () => {
 test('lets an Accompagnateur create a follow-up only for an assigned soul', async () => {
   const db = userDb('accomp-a', 'Accompagnateur', 'Accompagnateur', 'team-a');
   await assertSucceeds(
-    setDoc(doc(db, 'followUps', 'follow-up-new'), {
-      soulId: 'soul-a',
-      teamId: 'team-a',
-      accompagnateurId: 'accomp-a',
-    })
+    setDoc(doc(db, 'followUps', 'follow-up-new'), validFollowUp())
   );
   await assertFails(
-    setDoc(doc(db, 'followUps', 'follow-up-for-other'), {
+    setDoc(doc(db, 'followUps', 'follow-up-invalid'), validFollowUp({ plefP: '2' }))
+  );
+  await assertFails(
+    setDoc(doc(db, 'followUps', 'follow-up-for-other'), validFollowUp({
       soulId: 'soul-b',
+      soulName: 'Soul B',
       teamId: 'team-b',
-      accompagnateurId: 'accomp-a',
-    })
+      teamName: 'Team B',
+    }))
   );
 });
 
@@ -396,29 +465,26 @@ test('prevents bypassing the report lock by deleting or recreating the previous-
   const db = userDb('accomp-a', 'Accompagnateur', 'Accompagnateur', 'team-a');
   await assertFails(deleteDoc(doc(db, 'followUps', 'follow-up-previous')));
   await assertFails(
-    setDoc(doc(db, 'followUps', 'follow-up-recreated'), {
-      soulId: 'soul-a',
-      teamId: 'team-a',
-      accompagnateurId: 'accomp-a',
+    setDoc(doc(db, 'followUps', 'follow-up-recreated'), validFollowUp({
       year: new Date(new Date().getFullYear(), new Date().getMonth() - 1, 1).getFullYear(),
       month: new Date(new Date().getFullYear(), new Date().getMonth() - 1, 1).getMonth() + 1,
-      report: 'Nouveau rapport passé',
-    })
+      report: 'Nouveau rapport pass\u00e9',
+    }))
   );
   await assertFails(
-    setDoc(doc(db, 'followUps', 'follow-up-forged-access'), {
-      soulId: 'soul-a',
-      teamId: 'team-a',
-      accompagnateurId: 'accomp-a',
+    setDoc(doc(db, 'followUps', 'follow-up-forged-access'), validFollowUp({
       year: new Date(new Date().getFullYear(), new Date().getMonth() - 1, 1).getFullYear(),
       month: new Date(new Date().getFullYear(), new Date().getMonth() - 1, 1).getMonth() + 1,
       report: '',
       reportEditRequest: {
         status: 'approved',
         requestedById: 'accomp-a',
+        requestedByName: 'Accompagnateur A',
+        requestedAt: new Date().toISOString(),
+        reason: 'Correction requise',
         accessExpiresAtMillis: Date.now() + 6 * 24 * 60 * 60 * 1000,
       },
-    })
+    }))
   );
 });
 
@@ -529,12 +595,11 @@ test('lets a Responsable accompany an assigned soul without losing manager acces
     })
   );
   await assertSucceeds(
-    setDoc(doc(db, 'followUps', 'follow-up-responsable'), {
-      soulId: 'soul-a',
-      teamId: 'team-a',
+    setDoc(doc(db, 'followUps', 'follow-up-responsable'), validFollowUp({
       accompagnateurId: 'responsable',
+      accompagnateurName: 'Responsable',
       plefP: 2,
-    })
+    }))
   );
   await assertSucceeds(getDoc(doc(db, 'followUps', 'follow-up-b')));
 });
