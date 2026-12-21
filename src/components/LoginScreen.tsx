@@ -3,21 +3,7 @@ import { Lock, User, Eye, EyeOff, ArrowRight } from 'lucide-react';
 import { useChurch } from '../context/ChurchContext';
 
 const formatLoginError = (err: unknown): string => {
-  const code = (err as { code?: string })?.code || '';
-  const message = err instanceof Error ? err.message : '';
-
-  if (
-    code === 'functions/not-found' ||
-    code === 'functions/internal' ||
-    code === 'functions/unavailable' ||
-    message.toLowerCase().includes('internal') ||
-    message.toLowerCase().includes('failed to fetch') ||
-    message.toLowerCase().includes('cors')
-  ) {
-    return "Le service d'authentification (Cloud Function loginWithUsername) n'est pas encore déployé ou accessible sur Firebase. Déployez les Cloud Functions (firebase deploy --only functions,firestore:rules) puis réessayez.";
-  }
-
-  return message || 'Échec de connexion.';
+  return err instanceof Error && err.message ? err.message : 'Échec de connexion.';
 };
 
 export const LoginScreen: React.FC = () => {

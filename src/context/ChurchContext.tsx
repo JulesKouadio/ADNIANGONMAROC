@@ -1,6 +1,4 @@
 import React, { createContext, useContext, useEffect, useState, useMemo } from 'react';
-import { onIdTokenChanged, signInWithCustomToken, signOut } from 'firebase/auth';
-import { httpsCallable } from 'firebase/functions';
 import {
   collection,
   doc,
@@ -12,8 +10,9 @@ import {
   query,
   runTransaction,
   where,
+  writeBatch,
 } from 'firebase/firestore';
-import { auth, db, functions, handleFirestoreError, OperationType } from '../firebase';
+import { db, handleFirestoreError, OperationType } from '../firebase';
 import { CLOSURE_REASONS } from '../data/churchConstants';
 import {
   AccountRole,
@@ -36,7 +35,10 @@ import {
   formatShortDateFr,
   parseDateTimestamp,
 } from '../utils/date';
-import { normalizePhone } from '../utils/crypto';
+import { hashPassword, normalizePhone } from '../utils/crypto';
+
+const SESSION_HOST_ID_KEY = 'ad_niangon_maroc_session_host_id';
+const normalizeUser = (value: string) => value.trim().replace(/\s+/g, ' ').toLowerCase();
 import {
   getDiscipleshipQualityErrors,
   requiresQualityObservation,
@@ -93,6 +95,7 @@ function hostFromData(id: string, raw: Record<string, unknown>): HostUser {
   return {
     id,
     username: raw.username,
+    passwordHash: typeof raw.passwordHash === 'string' ? raw.passwordHash : undefined,
     mustSetPassword: raw.mustSetPassword,
     lastName: raw.lastName,
     firstNames: raw.firstNames,
@@ -184,7 +187,7 @@ interface ChurchContextType {
 
   // Auth
   login: (username: string, password: string) => Promise<HostUser>;
-  logout: () => Promise<void>;
+  logout: () => void;
 
   // Host & Team mutations
   createHost: (input: {
@@ -264,112 +267,44 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [followUpRemindersLoaded, setFollowUpRemindersLoaded] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
 
-  const [loggedHostId, setLoggedHostId] = useState<string | null>(null);
-  const [authLoaded, setAuthLoaded] = useState(false);
-  const [authClaims, setAuthClaims] = useState<{ role?: AccountRole; teamId?: string } | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    const unsubscribe = onIdTokenChanged(auth, async (user) => {
-      if (!user) {
-        if (active) {
-          setLoggedHostId(null);
-          setAuthClaims(null);
-          setAuthLoaded(true);
-        }
-        return;
-      }
-
-      try {
-        const token = await user.getIdTokenResult();
-        if (!active) return;
-        const role = token.claims.role;
-        setLoggedHostId(user.uid);
-        setAuthClaims({
-          role:
-            role === 'Responsable' ||
-            role === "Chef d'équipe" ||
-            role === 'Accompagnateur' ||
-            role === 'Invité'
-              ? role
-              : undefined,
-          teamId: typeof token.claims.teamId === 'string' ? token.claims.teamId : '',
-        });
-        setAuthLoaded(true);
-      } catch (error) {
-        if (active) {
-          setSyncError(error instanceof Error ? error.message : 'Impossible de vérifier la session Firebase.');
-          setAuthLoaded(true);
-        }
-      }
-    });
-    return () => {
-      active = false;
-      unsubscribe();
-    };
-  }, []);
-
-  // Only subscribe to host profiles visible to the authenticated role.
-  useEffect(() => {
-    if (!authLoaded) return;
-    if (!loggedHostId || !authClaims?.role) {
-      setHosts([]);
-      setHostsLoaded(true);
-      return;
+  const [loggedHostId, setLoggedHostId] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem(SESSION_HOST_ID_KEY);
+    } catch {
+      return null;
     }
+  });
 
+  // Sync hosts directly from Firestore (pre-Cloud-Functions flow)
+  useEffect(() => {
     setHostsLoaded(false);
-    const handleSnapshot = (snapshot: {
-      docs: Array<{ id: string; data: () => Record<string, unknown> }>;
-    }) => {
-      try {
-        const fetched = snapshot.docs.map((document) => hostFromData(document.id, document.data()));
-        fetched.sort((a, b) => a.lastName.localeCompare(b.lastName));
-        setHosts(fetched);
-        setHostsLoaded(true);
-      } catch (error) {
-        setSyncError(`Erreur de synchronisation Firebase (Hôtes) : ${error instanceof Error ? error.message : String(error)}`);
-        setHostsLoaded(true);
-      }
-    };
-    const handleError = (error: Error) => {
-      setSyncError(`Erreur de synchronisation Firebase (Hôtes) : ${error.message}`);
-      setHostsLoaded(true);
-    };
-
-    if (authClaims.role === 'Responsable') {
-      return onSnapshot(collection(db, 'hosts'), handleSnapshot, handleError);
-    }
-    if (authClaims.role === "Chef d'équipe" && authClaims.teamId) {
-      return onSnapshot(
-        query(collection(db, 'hosts'), where('teamId', '==', authClaims.teamId)),
-        handleSnapshot,
-        handleError
-      );
-    }
-    return onSnapshot(
-      doc(db, 'hosts', loggedHostId),
+    const unsub = onSnapshot(
+      collection(db, 'hosts'),
       (snapshot) => {
         try {
-          setHosts(snapshot.exists() ? [hostFromData(snapshot.id, snapshot.data())] : []);
+          const fetched = snapshot.docs.map((document) =>
+            hostFromData(document.id, document.data() as Record<string, unknown>)
+          );
+          fetched.sort((a, b) => a.lastName.localeCompare(b.lastName));
+          setHosts(fetched);
           setHostsLoaded(true);
         } catch (error) {
-          setSyncError(`Erreur de synchronisation Firebase (Hôtes) : ${error instanceof Error ? error.message : String(error)}`);
+          setSyncError(
+            `Erreur de synchronisation Firebase (Hôtes) : ${error instanceof Error ? error.message : String(error)}`
+          );
           setHostsLoaded(true);
         }
       },
-      handleError
+      (error) => {
+        setSyncError(`Erreur de synchronisation Firebase (Hôtes) : ${error.message}`);
+        setHostsLoaded(true);
+      }
     );
-  }, [authLoaded, loggedHostId, authClaims]);
+    return () => unsub();
+  }, []);
 
   // Sync teams
   useEffect(() => {
-    if (!authLoaded) return;
-    if (!loggedHostId) {
-      setTeams([]);
-      setTeamsLoaded(true);
-      return;
-    }
     setTeamsLoaded(false);
     const unsub = onSnapshot(
       collection(db, 'teams'),
@@ -388,34 +323,14 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
     );
     return () => unsub();
-  }, [authLoaded, loggedHostId]);
+  }, []);
 
-  // Scope soul snapshots to the signed-in role.
+  // Sync souls
   useEffect(() => {
-    if (!authLoaded) return;
-    if (!loggedHostId || !authClaims?.role) {
-      setSouls([]);
-      setSoulsLoaded(true);
-      return;
-    }
     setSoulsLoaded(false);
     const fictionalSoulIds = ['soul_seed_1', 'soul_seed_2', 'soul_seed_3'];
-    const soulsCollection = collection(db, 'newSouls');
-    const soulsQuery =
-      authClaims.role === 'Responsable'
-        ? soulsCollection
-        : authClaims.role === "Chef d'équipe" && authClaims.teamId
-          ? query(soulsCollection, where('assignedTeamId', '==', authClaims.teamId))
-          : authClaims.role === 'Accompagnateur'
-            ? query(soulsCollection, where('assignedAccompagnateurId', '==', loggedHostId))
-            : null;
-    if (!soulsQuery) {
-      setSouls([]);
-      setSoulsLoaded(true);
-      return;
-    }
     const unsub = onSnapshot(
-      soulsQuery,
+      collection(db, 'newSouls'),
       (snapshot) => {
         const fetched: NewSoul[] = snapshot.docs
           .filter((d) => !fictionalSoulIds.includes(d.id))
@@ -434,33 +349,13 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
     );
     return () => unsub();
-  }, [authLoaded, loggedHostId, authClaims]);
+  }, []);
 
-  // Scope monthly follow-ups to the signed-in role.
+  // Sync monthly follow-ups
   useEffect(() => {
-    if (!authLoaded) return;
-    if (!loggedHostId || !authClaims?.role) {
-      setFollowUps([]);
-      setFollowUpsLoaded(true);
-      return;
-    }
     setFollowUpsLoaded(false);
-    const followUpsCollection = collection(db, 'followUps');
-    const followUpsQuery =
-      authClaims.role === 'Responsable'
-        ? followUpsCollection
-        : authClaims.role === "Chef d'équipe" && authClaims.teamId
-          ? query(followUpsCollection, where('teamId', '==', authClaims.teamId))
-          : authClaims.role === 'Accompagnateur'
-            ? query(followUpsCollection, where('accompagnateurId', '==', loggedHostId))
-            : null;
-    if (!followUpsQuery) {
-      setFollowUps([]);
-      setFollowUpsLoaded(true);
-      return;
-    }
     const unsub = onSnapshot(
-      followUpsQuery,
+      collection(db, 'followUps'),
       (snapshot) => {
         const fetched: MonthlyFollowUp[] = snapshot.docs.map((d) => ({
           ...(d.data() as MonthlyFollowUp),
@@ -479,10 +374,10 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
     );
     return () => unsub();
-  }, [authLoaded, loggedHostId, authClaims]);
+  }, []);
 
+  // Sync reminders (gracefully degrades if live rules don't include followUpReminders yet)
   useEffect(() => {
-    if (!authLoaded) return;
     if (!loggedHostId) {
       setFollowUpReminders([]);
       setFollowUpRemindersLoaded(true);
@@ -501,12 +396,13 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setFollowUpRemindersLoaded(true);
       },
       (error) => {
-        setSyncError(`Erreur de synchronisation Firebase (Alertes de relance) : ${error.message}`);
+        console.warn('Synchronisation des rappels indisponible:', error.message);
+        setFollowUpReminders([]);
         setFollowUpRemindersLoaded(true);
       }
     );
     return () => unsub();
-  }, [authLoaded, loggedHostId]);
+  }, [loggedHostId]);
 
   const currentHost = useMemo(() => {
     if (!loggedHostId) return null;
@@ -517,41 +413,69 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return found;
   }, [hosts, loggedHostId]);
 
-  // Revoke the local session as soon as the profile is no longer active.
+  // Clear local session if the host profile is deleted or suspended.
   useEffect(() => {
-    if (hostsLoaded && loggedHostId && authClaims?.role) {
+    if (hostsLoaded && loggedHostId) {
       const found = hosts.find((h) => h.id === loggedHostId);
       if (!found || found.status === 'suspended') {
-        void signOut(auth);
+        setLoggedHostId(null);
+        try {
+          localStorage.removeItem(SESSION_HOST_ID_KEY);
+        } catch {}
       }
     }
-  }, [hostsLoaded, hosts, loggedHostId, authClaims]);
+  }, [hostsLoaded, hosts, loggedHostId]);
 
-  const loading =
-    !authLoaded ||
-    Boolean(
-      loggedHostId &&
-        !(hostsLoaded && teamsLoaded && soulsLoaded && followUpsLoaded && followUpRemindersLoaded)
-    );
+  const loading = !(
+    hostsLoaded &&
+    teamsLoaded &&
+    soulsLoaded &&
+    followUpsLoaded &&
+    followUpRemindersLoaded
+  );
 
   const clearSyncError = () => setSyncError(null);
 
   const login = async (username: string, password: string): Promise<HostUser> => {
-    const authenticate = httpsCallable<
-      { username: string; password: string },
-      { customToken: string; host: HostUser }
-    >(functions, 'loginWithUsername');
-    const result = await authenticate({ username, password });
-    const session = await signInWithCustomToken(auth, result.data.customToken);
-    if (session.user.uid !== result.data.host.id) {
-      await signOut(auth);
-      throw new Error('La session Firebase ne correspond pas au profil authentifié.');
+    const clean = normalizeUser(username);
+    let liveHosts = hosts;
+    try {
+      const snap = await getDocs(collection(db, 'hosts'));
+      if (!snap.empty) {
+        liveHosts = snap.docs.map((d) =>
+          hostFromData(d.id, d.data() as Record<string, unknown>)
+        );
+        liveHosts.sort((a, b) => a.lastName.localeCompare(b.lastName));
+        setHosts(liveHosts);
+      }
+    } catch (err) {
+      console.warn('Could not refresh hosts during login, using cached snapshot:', err);
     }
-    return result.data.host;
+    const matched = liveHosts.find((h) => normalizeUser(h.username) === clean);
+    if (!matched) {
+      throw new Error("Nom d'utilisateur ou mot de passe incorrect.");
+    }
+    if (matched.status === 'suspended') {
+      throw new Error(
+        'Votre compte est actuellement suspendu. Veuillez contacter le Responsable.'
+      );
+    }
+    const pwHash = await hashPassword(password.trim());
+    if (!matched.passwordHash || pwHash !== matched.passwordHash) {
+      throw new Error("Nom d'utilisateur ou mot de passe incorrect.");
+    }
+    setLoggedHostId(matched.id);
+    try {
+      localStorage.setItem(SESSION_HOST_ID_KEY, matched.id);
+    } catch {}
+    return matched;
   };
 
-  const logout = async () => {
-    await signOut(auth);
+  const logout = () => {
+    setLoggedHostId(null);
+    try {
+      localStorage.removeItem(SESSION_HOST_ID_KEY);
+    } catch {}
   };
 
   // Host & Team mutations
@@ -572,50 +496,54 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (hosts.some((h) => h.username.trim().toLowerCase() === cleanUsername.toLowerCase())) {
       throw new Error(`Le nom d'utilisateur "${cleanUsername}" est déjà utilisé.`);
     }
-    if (input.password.trim().length < 8) {
-      throw new Error('Le mot de passe doit comporter au moins 8 caractères.');
+    if (input.password.trim().length < 4) {
+      throw new Error('Le mot de passe doit comporter au moins 4 caractères.');
     }
 
-    // Constraint: Only one Chef d'équipe per team
-    if (
-      (input.role === "Chef d'équipe" || input.role === 'Responsable') &&
-      input.teamId
-    ) {
-      const team = teams.find((item) => item.id === input.teamId);
-      const existingLeader = team?.leaderId
-        ? hosts.find((host) => host.id === team.leaderId)
-        : undefined;
-      if (team?.leaderId) {
-        throw new Error(
-          `Cette équipe possède déjà un Chef d'équipe${existingLeader ? ` (${existingLeader.firstNames} ${existingLeader.lastName})` : ''}.`
-        );
-      }
+    const canLeadTeam = input.role === "Chef d'équipe" || input.role === 'Responsable';
+    const team = input.teamId ? teams.find((item) => item.id === input.teamId) : undefined;
+    if (canLeadTeam && team?.leaderId) {
+      const existingLeader = hosts.find((host) => host.id === team.leaderId);
+      throw new Error(
+        `Cette équipe possède déjà un Chef d'équipe${existingLeader ? ` (${existingLeader.firstNames} ${existingLeader.lastName})` : ''}.`
+      );
     }
 
-    const createProfile = httpsCallable<
-      {
-        username: string;
-        password: string;
-        lastName: string;
-        firstNames: string;
-        phone: string;
-        location: string;
-        role: AccountRole;
-        subRole: HostSubRole;
-        teamId?: string;
-      },
-      { id: string }
-    >(functions, 'createHost');
-    const result = await createProfile({
-      ...input,
+    const hostId = 'host_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+    const nowIso = new Date().toISOString();
+    const pwHash = await hashPassword(input.password.trim());
+    const payload: HostUser = stripUndefined({
+      id: hostId,
       username: cleanUsername,
-      password: input.password.trim(),
+      passwordHash: pwHash,
+      mustSetPassword: false,
       lastName: input.lastName.trim().toUpperCase(),
       firstNames: input.firstNames.trim(),
       phone: input.phone.trim(),
       location: input.location.trim(),
+      role: input.role,
+      subRole: input.subRole,
+      teamId: input.teamId || '',
+      teamName: team?.name || '',
+      status: 'active',
+      createdAt: nowIso,
+      updatedAt: nowIso,
     });
-    return result.data.id;
+
+    try {
+      await setDoc(doc(db, 'hosts', hostId), payload);
+      if (canLeadTeam && team) {
+        await updateDoc(doc(db, 'teams', team.id), {
+          leaderId: hostId,
+          leaderName: `${payload.firstNames} ${payload.lastName}`,
+          leaderPhone: payload.phone,
+          updatedAt: nowIso,
+        });
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `hosts/${hostId}`);
+    }
+    return hostId;
   };
 
   const updateHost: ChurchContextType['updateHost'] = async (hostId, updates) => {
@@ -668,32 +596,31 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
     }
 
+    let nextPasswordHash = target.passwordHash;
     if (updates.newPassword && updates.newPassword.trim().length > 0) {
-      if (updates.newPassword.trim().length < 8) {
-        throw new Error('Le nouveau mot de passe doit contenir au moins 8 caractères.');
+      if (updates.newPassword.trim().length < 4) {
+        throw new Error('Le nouveau mot de passe doit contenir au moins 4 caractères.');
       }
+      nextPasswordHash = await hashPassword(updates.newPassword.trim());
     }
 
-    const updateProfile = httpsCallable(functions, 'updateHostProfile');
-    const profileUpdates: Record<string, unknown> = {
-      hostId,
-      newPassword: updates.newPassword?.trim() || '',
-    };
-    for (const field of [
-      'username',
-      'lastName',
-      'firstNames',
-      'phone',
-      'location',
-      'role',
-      'subRole',
-      'teamId',
-      'status',
-    ] as const) {
-      if (updates[field] !== undefined) profileUpdates[field] = updates[field];
+    const nowIso = new Date().toISOString();
+    const { newPassword: _newPassword, ...restUpdates } = updates;
+    const merged: HostUser = stripUndefined({
+      ...target,
+      ...restUpdates,
+      passwordHash: nextPasswordHash,
+      mustSetPassword: false,
+      teamId: nextTeamId || '',
+      teamName: nextTeam?.name || '',
+      updatedAt: nowIso,
+    });
+
+    try {
+      await setDoc(doc(db, 'hosts', hostId), merged);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `hosts/${hostId}`);
     }
-    await updateProfile(profileUpdates);
-    if (hostId === currentHost?.id) await auth.currentUser?.getIdToken(true);
   };
 
   const deleteHost: ChurchContextType['deleteHost'] = async (hostId) => {
@@ -717,8 +644,11 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       );
     }
 
-    const removeProfile = httpsCallable(functions, 'deleteHost');
-    await removeProfile({ hostId });
+    try {
+      await deleteDoc(doc(db, 'hosts', hostId));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `hosts/${hostId}`);
+    }
   };
 
   const transferPrincipalAuthority = async (targetHostId: string) => {
@@ -727,9 +657,27 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (target.status === 'suspended') {
       throw new Error("Impossible de léguer l'autorité à un compte suspendu.");
     }
-    const transferAuthority = httpsCallable(functions, 'transferPrincipalAuthority');
-    await transferAuthority({ targetHostId });
-    await auth.currentUser?.getIdToken(true);
+    const nowIso = new Date().toISOString();
+    const batch = writeBatch(db);
+    hosts.forEach((host) => {
+      if (host.subRole === 'Responsable principal' && host.id !== targetHostId) {
+        batch.update(doc(db, 'hosts', host.id), {
+          role: 'Responsable',
+          subRole: 'Responsable adjoint',
+          updatedAt: nowIso,
+        });
+      }
+    });
+    batch.update(doc(db, 'hosts', targetHostId), {
+      role: 'Responsable',
+      subRole: 'Responsable principal',
+      updatedAt: nowIso,
+    });
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `hosts/${targetHostId}`);
+    }
   };
 
   const createTeam = async (name: string, leaderId: string): Promise<string> => {
@@ -954,7 +902,7 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const openSoulFollowUp = async (soulId: string) => {
-    if (!currentHost || !auth.currentUser || auth.currentUser.uid !== currentHost.id) {
+    if (!currentHost) {
       throw new Error('Connectez-vous pour ouvrir un suivi.');
     }
     const soul = souls.find((item) => item.id === soulId);
@@ -970,7 +918,7 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const closeSoulFollowUp = async (soulId: string, reason: string, reasonOther?: string) => {
-    if (!currentHost || !auth.currentUser || auth.currentUser.uid !== currentHost.id) {
+    if (!currentHost) {
       throw new Error('Connectez-vous pour fermer un suivi.');
     }
     if (currentHost.role !== 'Responsable') {
@@ -1002,7 +950,7 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const updateSoulDiscipleship = async (soulId: string, discipolat: DiscipleshipInfo) => {
     const soul = souls.find((item) => item.id === soulId);
     if (!soul) throw new Error('Âme introuvable.');
-    if (!currentHost || !auth.currentUser || auth.currentUser.uid !== currentHost.id) {
+    if (!currentHost) {
       throw new Error('Connectez-vous pour modifier le parcours de discipolat.');
     }
     if (
