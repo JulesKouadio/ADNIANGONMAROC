@@ -1,395 +1,333 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    function signedIn() {
-      return request.auth != null;
+
+    // Refus global par défaut
+    match /{document=**} {
+      allow read, write: if false;
     }
 
-    function profilePath() {
-      return /databases/$(database)/documents/hosts/$(request.auth.uid);
+    function incoming() {
+      return request.resource.data;
     }
 
-    function hasActiveProfile() {
-      return signedIn()
-        && exists(profilePath())
-        && get(profilePath()).data.status == 'active'
-        && get(profilePath()).data.role == request.auth.token.get('role', '')
-        && get(profilePath()).data.subRole == request.auth.token.get('subRole', '')
-        && get(profilePath()).data.get('teamId', '') == request.auth.token.get('teamId', '');
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
-    function isResponsible() {
-      return signedIn() && request.auth.token.get('role', '') == 'Responsable';
+    function isOptString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
     }
 
-    function isTeamLeader() {
-      return signedIn() && request.auth.token.get('role', '') == "Chef d'équipe";
+    function isOptBool(data, field) {
+      return !(field in data) || (data[field] is bool);
     }
 
-    function isAccompagnateur() {
-      return signedIn() && request.auth.token.get('role', '') == 'Accompagnateur';
+    function isOptNumber(data, field) {
+      return !(field in data) || (data[field] is number);
     }
 
-    function canAccompany() {
-      return isResponsible() || isTeamLeader() || isAccompagnateur();
+    function isOptBoundedList(data, field, maxLen) {
+      return !(field in data) || (data[field] is list && data[field].size() <= maxLen);
     }
 
-    function isOwnSoul(soul) {
-      return canAccompany()
-        && soul.get('assignedAccompagnateurId', '') == request.auth.uid;
+    function isValidHost(data) {
+      return data.keys().hasAll([
+        'username', 'passwordHash', 'mustSetPassword', 'lastName',
+        'firstNames', 'phone', 'role', 'subRole', 'status', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'username', 'passwordHash', 'mustSetPassword', 'lastName',
+        'firstNames', 'phone', 'gender', 'birthDateShort', 'commune', 'quartier', 'gps', 'location',
+        'role', 'subRole', 'teamId', 'teamName', 'status',
+        'suspendedWithTeam', 'suspensionCount', 'reinstatementCount',
+        'lastSuspendedAt', 'lastReinstatedAt', 'lastSuspensionReason', 'lastReinstatementReason',
+        'suspensionHistory', 'createdAt', 'updatedAt'
+      ])
+      && data.username is string && data.username.size() > 0 && data.username.size() <= 60
+      && data.passwordHash is string && data.passwordHash.size() <= 128
+      && data.mustSetPassword is bool
+      && data.lastName is string && data.lastName.size() > 0 && data.lastName.size() <= 100
+      && data.firstNames is string && data.firstNames.size() > 0 && data.firstNames.size() <= 150
+      && data.phone is string && data.phone.size() <= 30
+      && (!('gender' in data) || (data.gender in ['Masculin', 'Féminin']))
+      && isOptString(data, 'birthDateShort', 50)
+      && isOptString(data, 'commune', 100)
+      && isOptString(data, 'quartier', 100)
+      && isOptString(data, 'gps', 120)
+      && isOptString(data, 'location', 200)
+      && (data.role in ['Responsable', "Chef d'équipe", 'Accompagnateur', 'Invité'])
+      && (data.subRole in ['Responsable principal', 'Responsable adjoint', "Chef d'équipe", 'Accompagnateur', 'Invité'])
+      && isOptString(data, 'teamId', 128)
+      && isOptString(data, 'teamName', 100)
+      && (data.status in ['active', 'suspended'])
+      && isOptBool(data, 'suspendedWithTeam')
+      && isOptNumber(data, 'suspensionCount')
+      && isOptNumber(data, 'reinstatementCount')
+      && isOptString(data, 'lastSuspendedAt', 60)
+      && isOptString(data, 'lastReinstatedAt', 60)
+      && isOptString(data, 'lastSuspensionReason', 500)
+      && isOptString(data, 'lastReinstatementReason', 500)
+      && isOptBoundedList(data, 'suspensionHistory', 100)
+      && data.createdAt is string && data.createdAt.size() <= 50
+      && data.updatedAt is string && data.updatedAt.size() <= 50;
     }
 
-    function isOwnFollowUp(followUp) {
-      return canAccompany()
-        && followUp.get('accompagnateurId', '') == request.auth.uid;
+    function isValidTeam(data) {
+      return data.keys().hasAll(['name', 'leaderId', 'leaderName', 'status', 'createdAt', 'updatedAt'])
+      && data.keys().hasOnly([
+        'id', 'name', 'leaderId', 'leaderName', 'leaderPhone', 'status',
+        'suspensionCount', 'reinstatementCount', 'lastSuspendedAt', 'lastReinstatedAt',
+        'lastSuspensionReason', 'lastReinstatementReason', 'suspensionHistory',
+        'createdAt', 'updatedAt'
+      ])
+      && data.name is string && data.name.size() > 0 && data.name.size() <= 100
+      && data.leaderId is string && data.leaderId.size() > 0 && data.leaderId.size() <= 128
+      && data.leaderName is string && data.leaderName.size() > 0 && data.leaderName.size() <= 200
+      && isOptString(data, 'leaderPhone', 30)
+      && (data.status in ['active', 'suspended'])
+      && isOptNumber(data, 'suspensionCount')
+      && isOptNumber(data, 'reinstatementCount')
+      && isOptString(data, 'lastSuspendedAt', 60)
+      && isOptString(data, 'lastReinstatedAt', 60)
+      && isOptString(data, 'lastSuspensionReason', 500)
+      && isOptString(data, 'lastReinstatementReason', 500)
+      && isOptBoundedList(data, 'suspensionHistory', 100)
+      && data.createdAt is string && data.createdAt.size() <= 50
+      && data.updatedAt is string && data.updatedAt.size() <= 50;
     }
 
-    function isActiveHostInTeam(hostId, teamId) {
-      let host = /databases/$(database)/documents/hosts/$(hostId);
-      return exists(host)
-        && get(host).data.status == 'active'
-        && get(host).data.get('teamId', '') == teamId
-        && get(host).data.role in ['Responsable', 'Accompagnateur', "Chef d'équipe"];
+    function isValidNewSoul(data) {
+      return data.keys().hasAll([
+        'accueilMode', 'welcomeContextType', 'receptionDate', 'lastName', 'firstNames',
+        'phoneNumber', 'normalizedPhone', 'commune', 'quartier',
+        'isChristian', 'consentToContact', 'consentToContactDateLong', 'consentToRecord',
+        'recordedByName', 'followUpState', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'accueilMode', 'welcomeContextType', 'welcomeMeetingDay', 'receptionDate',
+        'gender', 'birthDateShort', 'ageBracket', 'lastName', 'firstNames',
+        'phoneReachable', 'phoneOwnerType', 'thirdPartyRelation', 'phoneNumber', 'normalizedPhone',
+        'secondaryPhoneOwnerType', 'secondaryThirdPartyRelation', 'secondaryPhoneNumber',
+        'commune', 'quartier', 'secteur', 'addressLandmark', 'gps', 'stayDuration',
+        'canReceiveVisit', 'availability', 'visitDay', 'visitTime', 'visitRefusalReason',
+        'nextContactDate',
+        'arrivalContext', 'arrivalSubContext', 'arrivalReferrerName',
+        'isChristian', 'isAssemblyMember', 'isBaptized', 'isActiveInDepartment',
+        'consentToContact', 'consentToContactDateLong', 'consentToRecord',
+        'recordedById', 'recordedByName', 'recordedByPhone', 'observation',
+        'assignedTeamId', 'assignedTeamName', 'assignedAccompagnateurId', 'assignedAccompagnateurName',
+        'followUpState', 'closureReason', 'closureReasonOther', 'closedByName', 'closedAtDateLong',
+        'openedByName', 'openedAtDateLong', 'discipolat', 'createdAt', 'updatedAt'
+      ])
+      && (data.accueilMode in ['express', 'long'])
+      && (data.welcomeContextType in ['Culte', 'Réunion du soir', "Campagne d'évangélisation", "Semaine d'accentuation"])
+      && isOptString(data, 'welcomeMeetingDay', 30)
+      && data.receptionDate is string && data.receptionDate.size() > 0 && data.receptionDate.size() <= 40
+      && (!('gender' in data) || (data.gender in ['Masculin', 'Féminin', 'HOMME', 'FEMME', 'JEUNE', 'ENFANT']))
+      && isOptString(data, 'birthDateShort', 50)
+      && isOptString(data, 'ageBracket', 60)
+      && data.lastName is string && data.lastName.size() > 0 && data.lastName.size() <= 100
+      && data.firstNames is string && data.firstNames.size() > 0 && data.firstNames.size() <= 150
+      && isOptBool(data, 'phoneReachable')
+      && (!('phoneOwnerType' in data) || (data.phoneOwnerType in ['Personnel', 'Tiers']))
+      && (!('thirdPartyRelation' in data) || (data.thirdPartyRelation in ['Famille', 'Amis', 'Connaissances']))
+      && data.phoneNumber is string && data.phoneNumber.size() > 0 && data.phoneNumber.size() <= 30
+      && data.normalizedPhone is string && data.normalizedPhone.size() > 0 && data.normalizedPhone.size() <= 30
+      && (!('secondaryPhoneOwnerType' in data) || (data.secondaryPhoneOwnerType in ['Personnel', 'Tiers']))
+      && (!('secondaryThirdPartyRelation' in data) || (data.secondaryThirdPartyRelation in ['Famille', 'Amis', 'Connaissances']))
+      && isOptString(data, 'secondaryPhoneNumber', 30)
+      && data.commune is string && data.commune.size() > 0 && data.commune.size() <= 100
+      && data.quartier is string && data.quartier.size() > 0 && data.quartier.size() <= 100
+      && isOptString(data, 'secteur', 100)
+      && isOptString(data, 'addressLandmark', 300)
+      && isOptString(data, 'gps', 120)
+      && isOptString(data, 'stayDuration', 30)
+      && isOptBool(data, 'canReceiveVisit')
+      && (!('availability' in data) || data.availability is map)
+      && isOptString(data, 'visitDay', 150)
+      && isOptString(data, 'visitTime', 150)
+      && isOptString(data, 'visitRefusalReason', 300)
+      && isOptString(data, 'nextContactDate', 40)
+      && isOptString(data, 'arrivalContext', 50)
+      && isOptString(data, 'arrivalSubContext', 80)
+      && isOptString(data, 'arrivalReferrerName', 150)
+      && data.isChristian is bool
+      && isOptBool(data, 'isAssemblyMember')
+      && isOptBool(data, 'isBaptized')
+      && isOptBool(data, 'isActiveInDepartment')
+      && data.consentToContact is bool
+      && data.consentToContactDateLong is string && data.consentToContactDateLong.size() <= 60
+      && data.consentToRecord is bool
+      && isOptString(data, 'recordedById', 128)
+      && data.recordedByName is string && data.recordedByName.size() > 0 && data.recordedByName.size() <= 150
+      && isOptString(data, 'recordedByPhone', 30)
+      && isOptString(data, 'observation', 1500)
+      && isOptString(data, 'assignedTeamId', 128)
+      && isOptString(data, 'assignedTeamName', 100)
+      && isOptString(data, 'assignedAccompagnateurId', 128)
+      && isOptString(data, 'assignedAccompagnateurName', 200)
+      && (data.followUpState in ['en_attente_decision', 'ouvert', 'ferme'])
+      && isOptString(data, 'closureReason', 150)
+      && isOptString(data, 'closureReasonOther', 500)
+      && isOptString(data, 'closedByName', 150)
+      && isOptString(data, 'closedAtDateLong', 60)
+      && isOptString(data, 'openedByName', 150)
+      && isOptString(data, 'openedAtDateLong', 60)
+      && (!('discipolat' in data) || data.discipolat is map)
+      && data.createdAt is string && data.createdAt.size() <= 50
+      && data.updatedAt is string && data.updatedAt.size() <= 50;
     }
 
-    function isActiveTeamLeader(hostId, teamId) {
-      let host = /databases/$(database)/documents/hosts/$(hostId);
-      return exists(host)
-        && get(host).data.status == 'active'
-        && get(host).data.role == "Chef d'équipe"
-        && get(host).data.get('teamId', '') == teamId;
+    function isValidSoulAssignmentUpdate() {
+      let changedKeys = request.resource.data.diff(resource.data).affectedKeys();
+      return changedKeys.hasOnly([
+        'assignedTeamId', 'assignedTeamName',
+        'assignedAccompagnateurId', 'assignedAccompagnateurName',
+        'updatedAt'
+      ])
+      && changedKeys.hasAny([
+        'assignedTeamId', 'assignedTeamName',
+        'assignedAccompagnateurId', 'assignedAccompagnateurName'
+      ])
+      && (!changedKeys.hasAny(['assignedTeamId']) || isOptString(request.resource.data, 'assignedTeamId', 128))
+      && (!changedKeys.hasAny(['assignedTeamName']) || isOptString(request.resource.data, 'assignedTeamName', 100))
+      && (!changedKeys.hasAny(['assignedAccompagnateurId']) || isOptString(request.resource.data, 'assignedAccompagnateurId', 128))
+      && (!changedKeys.hasAny(['assignedAccompagnateurName']) || isOptString(request.resource.data, 'assignedAccompagnateurName', 200))
+      && request.resource.data.updatedAt is string
+      && request.resource.data.updatedAt.size() <= 50;
     }
 
-    function reportDeadlinePassed(followUp) {
-      let year = followUp.get('year', 0);
-      let month = followUp.get('month', 0);
-      return !(year is int && month is int && month >= 1 && month <= 12)
-        || year < request.time.year()
-        || (year == request.time.year() && month < request.time.month());
+    function isValidFollowUp(data) {
+      return data.keys().hasAll([
+        'soulId', 'soulName', 'accompagnateurId', 'accompagnateurName',
+        'year', 'month', 'contactFrequency', 'plefP', 'plefL', 'plefE', 'plefF',
+        'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'soulId', 'soulName', 'teamId', 'teamName', 'accompagnateurId', 'accompagnateurName',
+        'year', 'month', 'contactFrequency', 'plefP', 'plefL', 'plefE', 'plefF',
+        'rex', 'rexDateShort', 'rexStatus', 'rexApproval',
+        'rexValidatedById', 'rexValidatedByName', 'rexValidatedAtShort',
+        'report', 'reportSubmittedAt', 'reportUpdatedAt',
+        'reportEditRequest', 'reportEditUnlock',
+        'createdAt', 'updatedAt'
+      ])
+      && data.soulId is string && data.soulId.size() > 0 && data.soulId.size() <= 128
+      && data.soulName is string && data.soulName.size() > 0 && data.soulName.size() <= 200
+      && isOptString(data, 'teamId', 128)
+      && isOptString(data, 'teamName', 100)
+      && data.accompagnateurId is string && data.accompagnateurId.size() > 0 && data.accompagnateurId.size() <= 128
+      && data.accompagnateurName is string && data.accompagnateurName.size() > 0 && data.accompagnateurName.size() <= 200
+      && data.year is number && data.year >= 2020 && data.year <= 2100
+      && data.month is number && data.month >= 1 && data.month <= 12
+      && (data.contactFrequency in ['0/M', '1/M', '2/M', '3/M', '1/S', '2/S', '3/S'])
+      && data.plefP is number && data.plefP >= 0 && data.plefP <= 5
+      && data.plefL is number && data.plefL >= 0 && data.plefL <= 5
+      && data.plefE is number && data.plefE >= 0 && data.plefE <= 5
+      && data.plefF is number && data.plefF >= 0 && data.plefF <= 5
+      && isOptString(data, 'rex', 1500)
+      && isOptString(data, 'rexDateShort', 50)
+      && (!('rexStatus' in data) || (data.rexStatus in ['pending', 'approved', 'rejected']))
+      && (!('rexApproval' in data) || data.rexApproval is map)
+      && isOptString(data, 'rexValidatedById', 128)
+      && isOptString(data, 'rexValidatedByName', 200)
+      && isOptString(data, 'rexValidatedAtShort', 50)
+      && isOptString(data, 'report', 2500)
+      && isOptString(data, 'reportSubmittedAt', 50)
+      && isOptString(data, 'reportUpdatedAt', 50)
+      && (!('reportEditRequest' in data) || data.reportEditRequest is map)
+      && (!('reportEditUnlock' in data) || data.reportEditUnlock is map)
+      && data.createdAt is string && data.createdAt.size() <= 50
+      && data.updatedAt is string && data.updatedAt.size() <= 50;
     }
 
-    function isPreviousReportMonth(followUp) {
-      let year = followUp.get('year', 0);
-      let month = followUp.get('month', 0);
-      return year is int
-        && month is int
-        && (
-          (request.time.month() == 1
-            && year == request.time.year() - 1
-            && month == 12)
-          || (request.time.month() > 1
-            && year == request.time.year()
-            && month == request.time.month() - 1)
-        );
+    function isValidAlert(data) {
+      return data.keys().hasAll([
+        'soulId', 'soulName', 'hostId', 'hostName', 'title', 'dueDateIso', 'dueTime', 'isDone', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'soulId', 'soulName', 'hostId', 'hostName', 'teamId', 'title', 'dueDateIso', 'dueTime', 'isDone', 'createdAt', 'updatedAt'
+      ])
+      && data.soulId is string && data.soulId.size() > 0 && data.soulId.size() <= 128
+      && data.soulName is string && data.soulName.size() > 0 && data.soulName.size() <= 200
+      && data.hostId is string && data.hostId.size() > 0 && data.hostId.size() <= 128
+      && data.hostName is string && data.hostName.size() > 0 && data.hostName.size() <= 200
+      && isOptString(data, 'teamId', 128)
+      && data.title is string && data.title.size() > 0 && data.title.size() <= 250
+      && data.dueDateIso is string && data.dueDateIso.size() > 0 && data.dueDateIso.size() <= 20
+      && data.dueTime is string && data.dueTime.size() > 0 && data.dueTime.size() <= 20
+      && data.isDone is bool
+      && data.createdAt is string && data.createdAt.size() <= 50
+      && data.updatedAt is string && data.updatedAt.size() <= 50;
     }
 
-    function hasActiveResponsibleReportApproval(followUp) {
-      let editRequest = followUp.get('reportEditRequest', {});
-      return editRequest.get('status', '') == 'approved'
-        && editRequest.get('requestedById', '') == request.auth.uid
-        && editRequest.get('accessExpiresAtMillis', 0) is int
-        && editRequest.get('accessExpiresAtMillis', 0) > request.time.toMillis();
-    }
-
-    function hasActiveChefReportUnlock(followUp) {
-      let unlock = followUp.get('reportEditUnlock', {});
-      let teamId = followUp.get('teamId', '');
-      return unlock.get('teamId', '') == teamId
-        && unlock.get('accompagnateurId', '') == followUp.get('accompagnateurId', '')
-        && unlock.get('accessExpiresAtMillis', 0) is int
-        && unlock.get('accessExpiresAtMillis', 0) > request.time.toMillis()
-        && isActiveTeamLeader(unlock.get('grantedById', ''), teamId);
-    }
-
-    function canCreateFollowUp(followUp) {
-      let soul = /databases/$(database)/documents/newSouls/$(followUp.soulId);
-      return canAccompany()
-        && followUp.get('accompagnateurId', '') == request.auth.uid
-        && followUp.soulId is string
-        && exists(soul)
-        && get(soul).data.get('assignedAccompagnateurId', '') == request.auth.uid
-        && followUp.get('teamId', '') == get(soul).data.get('assignedTeamId', '')
-        && followUp.get('reportEditRequest', {}).get('status', '') != 'approved'
-        && followUp.get('reportEditUnlock', {}).get('accessExpiresAtMillis', 0) == 0
-        && (
-          !reportDeadlinePassed(followUp)
-          || followUp.get('report', '') == ''
-        );
-    }
-
-    function canReadFollowUp(followUp) {
-      return isResponsible()
-        || isOwnFollowUp(followUp)
-        || (
-          isTeamLeader()
-          && followUp.get('teamId', '') == request.auth.token.get('teamId', '')
-        );
-    }
-
-    function affectedKeys() {
-      return request.resource.data.diff(resource.data).affectedKeys();
-    }
-
-    function validAccompanimentUpdate() {
-      return isOwnSoul(resource.data)
-        && affectedKeys().hasOnly([
-          'accueilMode', 'welcomeContextType', 'welcomeMeetingDay', 'receptionDate',
-          'gender', 'lastName', 'firstNames', 'phoneNumber', 'normalizedPhone',
-          'commune', 'quartier', 'secteur', 'addressLandmark', 'gps', 'stayDuration',
-          'canReceiveVisit', 'visitDay', 'visitTime', 'visitRefusalReason', 'nextContactDate',
-          'arrivalContext', 'arrivalSubContext', 'arrivalReferrerName',
-          'isChristian', 'isAssemblyMember', 'isBaptized', 'isActiveInDepartment',
-          'consentToContact', 'consentToContactDateLong', 'consentToRecord',
-          'observation', 'discipolat', 'updatedAt'
-        ]);
-    }
-
-    function validTeamAssignmentUpdate() {
-      return isTeamLeader()
-        && resource.data.get('assignedTeamId', '') == request.auth.token.get('teamId', '')
-        && affectedKeys().hasOnly([
-          'assignedTeamId', 'assignedTeamName',
-          'assignedAccompagnateurId', 'assignedAccompagnateurName', 'updatedAt'
-        ])
-        && affectedKeys().hasAny([
-          'assignedAccompagnateurId', 'assignedAccompagnateurName'
-        ])
-        && request.resource.data.get('assignedTeamId', '') == request.auth.token.get('teamId', '')
-        && (
-          request.resource.data.get('assignedAccompagnateurId', '') == ''
-          || isActiveHostInTeam(
-            request.resource.data.assignedAccompagnateurId,
-            request.auth.token.get('teamId', '')
-          )
-        );
-    }
-
-    function canManageFollowUp(soul) {
-      return isResponsible()
-        || (
-          isTeamLeader()
-          && soul.get('assignedTeamId', '') == request.auth.token.get('teamId', '')
-        )
-        || (
-          (isTeamLeader() || isAccompagnateur())
-          && soul.get('assignedAccompagnateurId', '') == request.auth.uid
-        );
-    }
-
-    function validFollowUpStateUpdate() {
-      let changed = affectedKeys();
-      let opening = resource.data.get('followUpState', '') != 'ouvert'
-        && request.resource.data.get('followUpState', '') == 'ouvert'
-        && changed.hasOnly([
-          'followUpState', 'openedByName', 'openedAtDateLong', 'updatedAt'
-        ])
-        && changed.hasAll(['followUpState'])
-        && request.resource.data.get('openedByName', '') is string
-        && request.resource.data.get('openedByName', '').size() > 0
-        && request.resource.data.get('openedAtDateLong', '') is string
-        && request.resource.data.get('openedAtDateLong', '').size() > 0;
-      let reason = request.resource.data.get('closureReason', '');
-      let closing = resource.data.get('followUpState', '') != 'ferme'
-        && request.resource.data.get('followUpState', '') == 'ferme'
-        && changed.hasOnly([
-          'followUpState', 'closureReason', 'closureReasonOther',
-          'closedByName', 'closedAtDateLong', 'updatedAt'
-        ])
-        && changed.hasAll(['followUpState'])
-        && reason in [
-          'Déjà Chrétienne, Baptisée et Intégrée',
-          'Déjà sous tutelle spirituelle compétente',
-          'Recommandée à un nouvel Accompagnateur',
-          'Injoignable',
-          'Non consentante',
-          'Autre'
-        ]
-        && request.resource.data.get('closedByName', '') is string
-        && request.resource.data.get('closedByName', '').size() > 0
-        && request.resource.data.get('closedAtDateLong', '') is string
-        && request.resource.data.get('closedAtDateLong', '').size() > 0
-        && (
-          (reason == 'Autre'
-            && request.resource.data.get('closureReasonOther', '') is string
-            && request.resource.data.get('closureReasonOther', '').size() > 0)
-          || (reason != 'Autre'
-            && request.resource.data.get('closureReasonOther', '') == '')
-        );
-      return (canManageFollowUp(resource.data) && opening)
-        || (isResponsible() && closing);
-    }
-
-    function validOwnFollowUpUpdate() {
-      let changed = affectedKeys();
-      return isOwnFollowUp(resource.data)
-        && changed.hasOnly([
-          'contactFrequency', 'plefP', 'plefL', 'plefE', 'plefF',
-          'rex', 'rexDateShort', 'rexApproval', 'report', 'reportSubmittedAt',
-          'reportUpdatedAt', 'reportEditRequest', 'updatedAt'
-        ])
-        && (
-          !changed.hasAny(['rexApproval'])
-          || request.resource.data.rexApproval.status == 'pending'
-        )
-        && (
-          !changed.hasAny(['reportEditRequest'])
-          || (
-            request.resource.data.reportEditRequest.status == 'pending'
-            && request.resource.data.reportEditRequest.requestedById == request.auth.uid
-          )
-        )
-        && (
-          !changed.hasAny(['report', 'reportSubmittedAt', 'reportUpdatedAt'])
-          || !reportDeadlinePassed(resource.data)
-          || hasActiveResponsibleReportApproval(resource.data)
-          || hasActiveChefReportUnlock(resource.data)
-        );
-    }
-
-    function validRexReviewUpdate() {
-      let changed = affectedKeys();
-      return changed.hasOnly(['rexApproval', 'updatedAt'])
-        && changed.hasAny(['rexApproval'])
-        && request.resource.data.rexApproval.status in ['approved', 'rejected']
-        && request.resource.data.rexApproval.reviewedById == request.auth.uid;
-    }
-
-    function validReportRequestReviewUpdate() {
-      let changed = affectedKeys();
-      let existingRequest = resource.data.get('reportEditRequest', {});
-      let nextRequest = request.resource.data.get('reportEditRequest', {});
-      return changed.hasOnly(['reportEditRequest', 'updatedAt'])
-        && changed.hasAny(['reportEditRequest'])
-        && existingRequest.get('status', '') == 'pending'
-        && nextRequest.get('requestedById', '') == existingRequest.get('requestedById', '')
-        && nextRequest.get('status', '') in ['approved', 'rejected']
-        && nextRequest.get('reviewedById', '') == request.auth.uid
-        && (
-          nextRequest.get('status', '') == 'rejected'
-          || (
-            nextRequest.get('accessExpiresAtMillis', 0) is int
-            && nextRequest.get('accessExpiresAtMillis', 0) > request.time.toMillis()
-            && nextRequest.get('accessExpiresAtMillis', 0)
-              <= request.time.toMillis() + 604800000
-          )
-        );
-    }
-
-    function validReportEditUnlockUpdate() {
-      let changed = affectedKeys();
-      let unlock = request.resource.data.get('reportEditUnlock', {});
-      let teamId = request.auth.token.get('teamId', '');
-      return isTeamLeader()
-        && changed.hasOnly(['reportEditUnlock', 'updatedAt'])
-        && changed.hasAny(['reportEditUnlock'])
-        && resource.data.get('teamId', '') == teamId
-        && isPreviousReportMonth(resource.data)
-        && resource.data.get('report', '') is string
-        && resource.data.get('report', '').size() > 0
-        && unlock.get('teamId', '') == teamId
-        && unlock.get('accompagnateurId', '') == resource.data.get('accompagnateurId', '')
-        && unlock.get('grantedById', '') == request.auth.uid
-        && unlock.get('accessExpiresAtMillis', 0) is int
-        && unlock.get('accessExpiresAtMillis', 0) > request.time.toMillis()
-        && unlock.get('accessExpiresAtMillis', 0) <= request.time.toMillis() + 604800000;
+    function isValidFollowUpReminder(data) {
+      return data.keys().hasAll([
+        'hostId', 'hostName', 'date', 'description', 'completed', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'hostId', 'hostName', 'soulId', 'soulName', 'date', 'description',
+        'recurrence', 'recurrenceDayOfMonth', 'whatsappPhone',
+        'completed', 'completedAt', 'lastCompletedAt', 'createdAt', 'updatedAt'
+      ])
+      && data.hostId is string && data.hostId.size() > 0 && data.hostId.size() <= 128
+      && data.hostName is string && data.hostName.size() > 0 && data.hostName.size() <= 200
+      && isOptString(data, 'soulId', 128)
+      && isOptString(data, 'soulName', 200)
+      && data.date is string && data.date.size() > 0 && data.date.size() <= 20
+      && data.description is string && data.description.size() > 0 && data.description.size() <= 1000
+      && (!('recurrence' in data) || (data.recurrence in ['none', 'daily', 'weekly', 'monthly']))
+      && (!('recurrenceDayOfMonth' in data) || (data.recurrenceDayOfMonth is number && data.recurrenceDayOfMonth >= 1 && data.recurrenceDayOfMonth <= 31))
+      && isOptString(data, 'whatsappPhone', 30)
+      && data.completed is bool
+      && isOptString(data, 'completedAt', 50)
+      && isOptString(data, 'lastCompletedAt', 50)
+      && data.createdAt is string && data.createdAt.size() <= 50
+      && data.updatedAt is string && data.updatedAt.size() <= 50;
     }
 
     match /hosts/{hostId} {
-      allow get, list: if hasActiveProfile()
-        && (
-          isResponsible()
-          || hostId == request.auth.uid
-          || (
-            isTeamLeader()
-            && resource.data.get('teamId', '') == request.auth.token.get('teamId', '')
-          )
-        );
-      allow create, delete: if false;
-      allow update: if false;
-    }
-
-    match /hostCredentials/{hostId} {
-      allow read, write: if false;
-    }
-
-    match /authRateLimits/{rateLimitId} {
-      allow read, write: if false;
+      allow get, list: if true;
+      allow create, update: if isValidId(hostId) && isValidHost(incoming());
+      allow delete: if isValidId(hostId);
     }
 
     match /teams/{teamId} {
-      allow read: if hasActiveProfile();
-      allow create, update, delete: if hasActiveProfile() && isResponsible();
+      allow get, list: if true;
+      allow create, update: if isValidId(teamId) && isValidTeam(incoming());
+      allow delete: if isValidId(teamId);
     }
 
     match /newSouls/{soulId} {
-      allow read: if hasActiveProfile();
-      allow create: if hasActiveProfile()
-        && (isResponsible() || request.auth.token.get('teamId', '') != '')
-        && request.resource.data.get('recordedById', '') == request.auth.uid
-        && request.resource.data.get('followUpState', '') == 'en_attente_decision'
-        && request.resource.data.get('assignedTeamId', '') == ''
-        && request.resource.data.get('assignedAccompagnateurId', '') == ''
-        && request.resource.data.get('assignedAccompagnateurName', '') == '';
-      allow update: if hasActiveProfile()
-        && (
-          (
-            !affectedKeys().hasAny(['followUpState'])
-            && (
-              isResponsible()
-              || validTeamAssignmentUpdate()
-              || validAccompanimentUpdate()
-            )
-          )
-          || validFollowUpStateUpdate()
-        );
-      allow delete: if hasActiveProfile() && isResponsible();
+      allow get, list: if true;
+      allow create: if isValidId(soulId) && isValidNewSoul(incoming());
+      allow update: if isValidId(soulId)
+        && (isValidNewSoul(incoming()) || isValidSoulAssignmentUpdate());
+      allow delete: if isValidId(soulId);
     }
 
     match /followUps/{followUpId} {
-      allow read: if hasActiveProfile() && canReadFollowUp(resource.data);
-      allow create: if hasActiveProfile()
-        && canCreateFollowUp(request.resource.data);
-      allow update: if hasActiveProfile()
-        && (
-          validOwnFollowUpUpdate()
-          || (isResponsible() && (validRexReviewUpdate() || validReportRequestReviewUpdate()))
-          || (
-            isTeamLeader()
-            && resource.data.get('teamId', '') == request.auth.token.get('teamId', '')
-            && (validRexReviewUpdate() || validReportEditUnlockUpdate())
-          )
-        );
-      allow delete: if hasActiveProfile()
-        && (
-          isResponsible()
-          || (
-            isOwnFollowUp(resource.data)
-            && (
-              !reportDeadlinePassed(resource.data)
-              || resource.data.get('report', '') == ''
-            )
-          )
-        );
+      allow get, list: if true;
+      allow create, update: if isValidId(followUpId) && isValidFollowUp(incoming());
+      allow delete: if isValidId(followUpId);
+    }
+
+    match /alerts/{alertId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(alertId) && isValidAlert(incoming());
+      allow delete: if isValidId(alertId);
     }
 
     match /followUpReminders/{reminderId} {
-      allow read: if hasActiveProfile()
-        && resource.data.get('hostId', '') == request.auth.uid;
-      allow create: if hasActiveProfile()
-        && request.resource.data.get('hostId', '') == request.auth.uid;
-      allow update: if hasActiveProfile()
-        && resource.data.get('hostId', '') == request.auth.uid
-        && request.resource.data.get('hostId', '') == request.auth.uid;
-      allow delete: if hasActiveProfile()
-        && resource.data.get('hostId', '') == request.auth.uid;
+      allow get, list: if true;
+      allow create, update: if isValidId(reminderId) && isValidFollowUpReminder(incoming());
+      allow delete: if isValidId(reminderId);
     }
 
+    // Document de test de connexion
     match /test/connection {
       allow get: if true;
-    }
-
-    match /{document=**} {
-      allow read, write: if false;
     }
   }
 }
