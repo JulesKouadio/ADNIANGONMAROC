@@ -132,8 +132,12 @@ export interface DiscipleshipInfo {
   qualityReason?: string;
   qualityHistory?: DiscipleshipQualityChange[];
   basicCourse: CourseProgress;
+  basicCourseInProgressDateShort?: string;
+  basicCourseValidatedDateShort?: string;
   courseHistory?: CourseProgressChange[];
   catechism: CourseProgress;
+  catechismInProgressDateShort?: string;
+  catechismValidatedDateShort?: string;
   isBaptized: boolean;
   baptismValidity?: BaptismValidity;
   baptismDateShort?: string;
@@ -317,6 +321,7 @@ export interface FollowUpReminder {
   description: string;
   recurrence?: ReminderRecurrence;
   recurrenceDayOfMonth?: number;
+  whatsappPhone?: string;
   completed: boolean;
   completedAt?: string;
   lastCompletedAt?: string;

@@ -41,7 +41,6 @@ import {
   getActiveReportEditExpiration,
   hasActiveReportEditAccess,
   isReportEditDeadlinePassed,
-  isPreviousReportMonth,
 } from '../utils/reportEditing';
 import { FollowUpAlertsPanel } from './FollowUpAlertsPanel';
 
@@ -57,8 +56,8 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
     hosts,
     followUps,
     upsertMonthlyFollowUp,
-    requestLateReportEdit,
     unlockPreviousMonthReport,
+    unlockAllLockedReportsForSoul,
     deleteMonthlyFollowUp,
     updateSoulDiscipleship,
   } = useChurch();
@@ -135,10 +134,18 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
   const [rex, setRex] = useState<string>('');
   const [report, setReport] = useState<string>('');
   const [savingRow, setSavingRow] = useState(false);
-  const [requestingReportAccess, setRequestingReportAccess] = useState(false);
   const [unlockingReport, setUnlockingReport] = useState(false);
-  const [reportEditReason, setReportEditReason] = useState('');
   const [rowMessage, setRowMessage] = useState<string | null>(null);
+  const [rowMessageType, setRowMessageType] = useState<'success' | 'error'>('success');
+  const [pendingReportConfirm, setPendingReportConfirm] = useState<{
+    message: string;
+    isOverwrite: boolean;
+  } | null>(null);
+  const [pendingUnlockConfirm, setPendingUnlockConfirm] = useState<{
+    mode: 'single' | 'all';
+    entryId?: string;
+    message: string;
+  } | null>(null);
   const [reportEditClock, setReportEditClock] = useState(() => Date.now());
 
   useEffect(() => {
@@ -156,7 +163,17 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
     entryMonth,
     reportEditNow
   );
-  const reportOwnerId = monthlyEntry?.accompagnateurId || selectedSoul?.assignedAccompagnateurId;
+  const isSoulOwner = Boolean(
+    currentHost &&
+      (!selectedSoul?.assignedAccompagnateurId ||
+        selectedSoul.assignedAccompagnateurId === currentHost.id)
+  );
+  const isReadOnlySupervisorView = Boolean(
+    selectedSoul?.assignedAccompagnateurId &&
+      currentHost &&
+      selectedSoul.assignedAccompagnateurId !== currentHost.id
+  );
+  const reportOwnerId = selectedSoul?.assignedAccompagnateurId || monthlyEntry?.accompagnateurId;
   const isReportOwner = Boolean(currentHost && reportOwnerId === currentHost.id);
   const hasReportEditAccess = Boolean(
     currentHost && hasActiveReportEditAccess(monthlyEntry, currentHost.id, reportEditNow)
@@ -166,19 +183,27 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
     : undefined;
   const canEditReport =
     isReportOwner && (!reportEditDeadlinePassed || hasReportEditAccess);
-  const canUnlockPreviousMonthReport = Boolean(
+  const lockedSoulEntries = useMemo(
+    () =>
+      soulFollowUpsAsc.filter((entry) =>
+        isReportEditDeadlinePassed(entry.year, entry.month, reportEditNow)
+      ),
+    [soulFollowUpsAsc, reportEditClock]
+  );
+  const canUnlockCurrentMonthReport = Boolean(
     isChefEquipe &&
       currentHost?.teamId &&
-      monthlyEntry?.teamId === currentHost.teamId &&
-      monthlyEntry.report?.trim() &&
-      isPreviousReportMonth(entryYear, entryMonth, reportEditNow)
+      monthlyEntry &&
+      (monthlyEntry.teamId === currentHost.teamId ||
+        selectedSoul?.assignedTeamId === currentHost.teamId) &&
+      reportEditDeadlinePassed
   );
-  const reportEditRequestPending = monthlyEntry?.reportEditRequest?.status === 'pending';
-  const canRequestReportEdit =
-    isReportOwner &&
-    reportEditDeadlinePassed &&
-    !hasReportEditAccess &&
-    !reportEditRequestPending;
+  const canUnlockAllLockedMonths = Boolean(
+    isChefEquipe &&
+      currentHost?.teamId &&
+      selectedSoul?.assignedTeamId === currentHost.teamId &&
+      lockedSoulEntries.length > 0
+  );
 
   // Load existing month row when soul/year/month changes
   useEffect(() => {
@@ -194,7 +219,6 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
       setPlefF(existing.plefF);
       setRex(existing.rex || '');
       setReport(existing.report || '');
-      setReportEditReason('');
     } else {
       setContactFrequency('1/M');
       setPlefP(0);
@@ -203,7 +227,6 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
       setPlefF(0);
       setRex('');
       setReport('');
-      setReportEditReason('');
     }
   }, [selectedSoul?.id, entryYear, entryMonth, soulFollowUpsAsc]);
 
@@ -214,9 +237,11 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
   const [qualityDateIso, setQualityDateIso] = useState<string>(toIsoDateInput());
   const [qualityObservation, setQualityObservation] = useState<string>('');
   const [basicCourse, setBasicCourse] = useState<CourseProgress>('Non');
-  const [basicCourseDateIso, setBasicCourseDateIso] = useState<string>(toIsoDateInput());
+  const [basicCourseInProgressDateIso, setBasicCourseInProgressDateIso] = useState<string>('');
+  const [basicCourseValidatedDateIso, setBasicCourseValidatedDateIso] = useState<string>('');
   const [catechism, setCatechism] = useState<CourseProgress>('Non');
-  const [catechismDateIso, setCatechismDateIso] = useState<string>(toIsoDateInput());
+  const [catechismInProgressDateIso, setCatechismInProgressDateIso] = useState<string>('');
+  const [catechismValidatedDateIso, setCatechismValidatedDateIso] = useState<string>('');
   const [discBaptized, setDiscBaptized] = useState<boolean>(false);
   const [baptismValidity, setBaptismValidity] = useState<BaptismValidity>('Valide');
   const [baptismDateIso, setBaptismDateIso] = useState<string>(toIsoDateInput());
@@ -233,22 +258,40 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
     const d = selectedSoul.discipolat;
     setDiscStatus(d?.status || 'En attente');
     setFirstContactDateIso(
-      d?.firstContactDateLong ? toIsoDateInput(d.firstContactDateLong) : ''
+      d?.firstContactDateLong ? toIsoDateInput(d.firstContactDateLong, false) : ''
     );
     setDiscQuality(d?.quality || 'Nouveau');
     setQualityDateIso(toIsoDateInput());
     setQualityObservation('');
     setBasicCourse(d?.basicCourse || 'Non');
-    setBasicCourseDateIso(toIsoDateInput());
+    setBasicCourseInProgressDateIso(
+      d?.basicCourseInProgressDateShort
+        ? toIsoDateInput(d.basicCourseInProgressDateShort, false)
+        : ''
+    );
+    setBasicCourseValidatedDateIso(
+      d?.basicCourseValidatedDateShort
+        ? toIsoDateInput(d.basicCourseValidatedDateShort, false)
+        : ''
+    );
     setCatechism(d?.catechism || 'Non');
-    setCatechismDateIso(toIsoDateInput());
+    setCatechismInProgressDateIso(
+      d?.catechismInProgressDateShort
+        ? toIsoDateInput(d.catechismInProgressDateShort, false)
+        : ''
+    );
+    setCatechismValidatedDateIso(
+      d?.catechismValidatedDateShort
+        ? toIsoDateInput(d.catechismValidatedDateShort, false)
+        : ''
+    );
     setDiscBaptized(Boolean(d?.isBaptized));
     setBaptismValidity(d?.baptismValidity || 'Valide');
-    setBaptismDateIso(toIsoDateInput(d?.baptismDateShort));
+    setBaptismDateIso(toIsoDateInput(d?.baptismDateShort, false));
     setHasRenewal(d?.baptismValidity === 'Invalide' && Boolean(d?.hasRenewal));
-    setRenewalDateIso(toIsoDateInput(d?.renewalDateShort));
+    setRenewalDateIso(toIsoDateInput(d?.renewalDateShort, false));
     setDepartment(d?.department || '');
-    setDepartmentDateIso(toIsoDateInput(d?.departmentDateShort));
+    setDepartmentDateIso(toIsoDateInput(d?.departmentDateShort, false));
     setDiscMessage(null);
     setDiscMessageType(null);
   }, [selectedSoul]);
@@ -264,10 +307,13 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
   const qualityChanged = discQuality !== previousQuality;
   const basicCourseChanged = basicCourse !== savedDiscipleship.basicCourse;
   const catechismChanged = catechism !== savedDiscipleship.catechism;
-  const showCourseCriteria =
-    discQuality === 'Catéchumène' || discQuality === 'Néophyte' || discQuality === 'Intégré';
-  const showBaptismCriteria = discQuality === 'Néophyte' || discQuality === 'Intégré';
-  const showDepartmentCriteria = discQuality === 'Intégré';
+  const showBaptismCriteria =
+    discQuality === 'Néophyte' ||
+    discQuality === 'Intégré' ||
+    catechism === 'Validé' ||
+    discBaptized;
+  const showDepartmentCriteria =
+    discQuality === 'Intégré' || previousQuality === 'Néophyte' || Boolean(department);
   const qualityObservationRequired =
     qualityChanged && requiresQualityObservation(previousQuality, discQuality);
   const showRenewal = discBaptized && baptismValidity === 'Invalide';
@@ -288,24 +334,9 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
     previousQuality
   );
 
-  const handleSaveMonthlyEntry = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const executeSaveMonthlyEntry = async () => {
     if (!selectedSoul || !currentHost) return;
-    const reportChanged = report.trim() !== (monthlyEntry?.report || '').trim();
-    if (reportChanged) {
-      if (!canEditReport) {
-        setRowMessage('Ce rapport est verrouillé. Demandez une ouverture avant de le modifier.');
-        return;
-      }
-
-      const monthName = MONTHS_FR.find((month) => month.value === entryMonth)?.label || '';
-      const hasExistingReport = Boolean(monthlyEntry?.report?.trim());
-      const confirmationMessage = hasExistingReport
-        ? `Un rapport existe déjà pour ${monthName} ${entryYear}. Enregistrer remplacera le rapport existant${report.trim() ? '' : ' par un rapport vide'}. Voulez-vous continuer ?`
-        : `Confirmez-vous l’enregistrement définitif du rapport de ${monthName} ${entryYear} ?`;
-      if (!window.confirm(confirmationMessage)) return;
-    }
-
+    setPendingReportConfirm(null);
     setSavingRow(true);
     setRowMessage(null);
     try {
@@ -328,75 +359,82 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
         rex,
         report,
       });
+      setRowMessageType('success');
       setRowMessage('Ligne mensuelle enregistrée dans Firebase.');
     } catch (err) {
+      setRowMessageType('error');
       setRowMessage(err instanceof Error ? err.message : 'Erreur de sauvegarde.');
     } finally {
       setSavingRow(false);
     }
   };
 
-  const handleUnlockPreviousMonthReport = async () => {
-    if (!monthlyEntry || !canUnlockPreviousMonthReport) return;
-    if (
-      !window.confirm(
-        'Déverrouiller ce rapport pour son accompagnateur pendant 7 jours ?'
-      )
-    ) {
+  const handleSaveMonthlyEntry = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedSoul || !currentHost) return;
+    if (isReadOnlySupervisorView) {
+      setRowMessageType('error');
+      setRowMessage(
+        'Accès en lecture seule : seul l’accompagnateur assigné peut modifier ce tableau de bord.'
+      );
+      return;
+    }
+    const reportChanged = report.trim() !== (monthlyEntry?.report || '').trim();
+    if (reportChanged) {
+      if (!canEditReport) {
+        setRowMessageType('error');
+        setRowMessage(
+          'Ce rapport est verrouillé. Veuillez demander verbalement à votre Chef d’équipe de le déverrouiller.'
+        );
+        return;
+      }
+
+      const monthName = MONTHS_FR.find((month) => month.value === entryMonth)?.label || '';
+      const hasExistingReport = Boolean(monthlyEntry?.report?.trim());
+      const message = hasExistingReport
+        ? `Un rapport existe déjà pour ${monthName} ${entryYear}. L’ancien rapport sera écrasé${report.trim() ? '' : ' par un rapport vide'}. Voulez-vous confirmer l’enregistrement définitif ?`
+        : `Voulez-vous confirmer l’enregistrement définitif du rapport de ${monthName} ${entryYear} ?`;
+      setPendingReportConfirm({ message, isOverwrite: hasExistingReport });
       return;
     }
 
+    await executeSaveMonthlyEntry();
+  };
+
+  const executeUnlockConfirm = async () => {
+    if (!pendingUnlockConfirm || !selectedSoul) return;
+    const action = pendingUnlockConfirm;
+    setPendingUnlockConfirm(null);
     setUnlockingReport(true);
     setRowMessage(null);
     try {
-      await unlockPreviousMonthReport(monthlyEntry.id);
-      setRowMessage('Le rapport est déverrouillé pour 7 jours.');
+      if (action.mode === 'all') {
+        const count = await unlockAllLockedReportsForSoul(selectedSoul.id);
+        setRowMessageType('success');
+        setRowMessage(
+          `${count} mois verrouillé(s) déverrouillé(s) pour 7 jours.`
+        );
+      } else if (action.entryId) {
+        await unlockPreviousMonthReport(action.entryId);
+        setRowMessageType('success');
+        setRowMessage('Ce rapport est déverrouillé pour 7 jours.');
+      }
     } catch (err) {
+      setRowMessageType('error');
       setRowMessage(err instanceof Error ? err.message : 'Impossible de déverrouiller le rapport.');
     } finally {
       setUnlockingReport(false);
     }
   };
 
-  const handleRequestLateReportEdit = async () => {
-    if (!selectedSoul || !currentHost) return;
-    setRequestingReportAccess(true);
-    setRowMessage(null);
-    try {
-      await requestLateReportEdit(
-        {
-          soulId: selectedSoul.id,
-          soulName: `${selectedSoul.firstNames} ${selectedSoul.lastName}`,
-          teamId: selectedSoul.assignedTeamId || currentHost.teamId || '',
-          teamName: selectedSoul.assignedTeamName || currentHost.teamName || '',
-          accompagnateurId: selectedSoul.assignedAccompagnateurId || currentHost.id,
-          accompagnateurName:
-            selectedSoul.assignedAccompagnateurName ||
-            `${currentHost.firstNames} ${currentHost.lastName}`,
-          year: entryYear,
-          month: entryMonth,
-          contactFrequency,
-          plefP,
-          plefL,
-          plefE,
-          plefF,
-          rex,
-          report: monthlyEntry?.report || '',
-        },
-        reportEditReason
-      );
-      setReportEditReason('');
-      setRowMessage('Demande envoyée au Responsable.');
-    } catch (err) {
-      setRowMessage(err instanceof Error ? err.message : 'Impossible d’envoyer la demande.');
-    } finally {
-      setRequestingReportAccess(false);
-    }
-  };
-
   const handleSaveDiscipleship = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedSoul) return;
+    if (isReadOnlySupervisorView) {
+      setDiscMessage('Accès en lecture seule : seul l’accompagnateur assigné peut modifier ce parcours.');
+      setDiscMessageType('error');
+      return;
+    }
     setDiscMessage(null);
     setDiscMessageType(null);
 
@@ -410,11 +448,17 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
     if (qualityObservationRequired && !qualityObservation.trim()) {
       validationErrors.push('Veuillez saisir une observation pour ce changement de qualité.');
     }
-    if (basicCourseChanged && !basicCourseDateIso) {
-      validationErrors.push('La date courte du changement du Cours de base est obligatoire.');
+    if (basicCourse === 'En cours' && !basicCourseInProgressDateIso) {
+      validationErrors.push('La date courte du passage « En cours » du Cours de base est obligatoire.');
     }
-    if (catechismChanged && !catechismDateIso) {
-      validationErrors.push('La date courte du changement du Catéchisme est obligatoire.');
+    if (basicCourse === 'Validé' && !basicCourseValidatedDateIso) {
+      validationErrors.push('La date courte de validation du Cours de base est obligatoire.');
+    }
+    if (catechism === 'En cours' && !catechismInProgressDateIso) {
+      validationErrors.push('La date courte du passage « En cours » du Catéchisme est obligatoire.');
+    }
+    if (catechism === 'Validé' && !catechismValidatedDateIso) {
+      validationErrors.push('La date courte de validation du Catéchisme est obligatoire.');
     }
     if (department && !departmentDateIso) {
       validationErrors.push("La date courte d'intégration au département est obligatoire.");
@@ -444,19 +488,31 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
 
     const courseHistory = [...(savedDiscipleship.courseHistory || [])];
     if (basicCourseChanged) {
+      const dateForBasic =
+        basicCourse === 'Validé'
+          ? basicCourseValidatedDateIso
+          : basicCourse === 'En cours'
+          ? basicCourseInProgressDateIso
+          : toIsoDateInput();
       courseHistory.push({
         course: 'Cours de base',
         from: savedDiscipleship.basicCourse,
         to: basicCourse,
-        dateShort: formatShortDateFr(basicCourseDateIso),
+        dateShort: formatShortDateFr(dateForBasic),
       });
     }
     if (catechismChanged) {
+      const dateForCatechism =
+        catechism === 'Validé'
+          ? catechismValidatedDateIso
+          : catechism === 'En cours'
+          ? catechismInProgressDateIso
+          : toIsoDateInput();
       courseHistory.push({
         course: 'Catéchisme',
         from: savedDiscipleship.catechism,
         to: catechism,
-        dateShort: formatShortDateFr(catechismDateIso),
+        dateShort: formatShortDateFr(dateForCatechism),
       });
     }
 
@@ -469,8 +525,20 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
       quality: discQuality,
       qualityHistory,
       basicCourse,
+      basicCourseInProgressDateShort: basicCourseInProgressDateIso
+        ? formatShortDateFr(basicCourseInProgressDateIso)
+        : undefined,
+      basicCourseValidatedDateShort: basicCourseValidatedDateIso
+        ? formatShortDateFr(basicCourseValidatedDateIso)
+        : undefined,
       courseHistory,
       catechism,
+      catechismInProgressDateShort: catechismInProgressDateIso
+        ? formatShortDateFr(catechismInProgressDateIso)
+        : undefined,
+      catechismValidatedDateShort: catechismValidatedDateIso
+        ? formatShortDateFr(catechismValidatedDateIso)
+        : undefined,
       isBaptized: discBaptized,
       baptismValidity: discBaptized ? baptismValidity : undefined,
       baptismDateShort: discBaptized ? formatShortDateFr(baptismDateIso) : undefined,
@@ -630,6 +698,13 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
 
           {selectedSoul && (
             <>
+              {isReadOnlySupervisorView && (
+                <div className="p-3.5 bg-indigo-50 border border-indigo-300 rounded-[5px] text-xs font-semibold text-indigo-950">
+                  Mode lecture seule (supervision) : vous consultez le tableau de bord de{' '}
+                  <strong>{selectedSoul.assignedAccompagnateurName}</strong>. Seul l’accompagnateur assigné peut modifier ces données.
+                </div>
+              )}
+
               {/* 1. Formulaire d'ajout / mise à jour mensuelle PLEF + REX + Rapport */}
               <div className="bg-white rounded-[5px] border border-slate-200 p-5 shadow-2xs">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-slate-200 pb-3 mb-4 gap-2">
@@ -647,8 +722,18 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
                 </div>
 
                 {rowMessage && (
-                  <div className="mb-4 p-2.5 bg-emerald-50 border border-emerald-300 rounded-[5px] text-xs font-semibold text-emerald-900 flex items-center space-x-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-700" />
+                  <div
+                    className={`mb-4 p-2.5 rounded-[5px] text-xs font-semibold flex items-center space-x-2 ${
+                      rowMessageType === 'error'
+                        ? 'bg-rose-50 border border-rose-300 text-rose-900'
+                        : 'bg-emerald-50 border border-emerald-300 text-emerald-900'
+                    }`}
+                  >
+                    <CheckCircle2
+                      className={`w-4 h-4 ${
+                        rowMessageType === 'error' ? 'text-rose-700' : 'text-emerald-700'
+                      }`}
+                    />
                     <span>{rowMessage}</span>
                   </div>
                 )}
@@ -692,8 +777,9 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
                       </label>
                       <select
                         value={contactFrequency}
+                        disabled={!isSoulOwner}
                         onChange={(e) => setContactFrequency(e.target.value as ContactFrequency)}
-                        className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-[5px] text-xs font-bold text-indigo-950"
+                        className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-[5px] text-xs font-bold text-indigo-950 disabled:bg-slate-100 disabled:text-slate-500"
                       >
                         {CONTACT_FREQUENCIES.map((f) => (
                           <option key={f.value} value={f.value}>
@@ -715,8 +801,9 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
                         </label>
                         <select
                           value={axis.val}
+                          disabled={!isSoulOwner}
                           onChange={(e) => axis.setter(Number(e.target.value))}
-                          className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-[5px] text-xs font-mono font-bold text-slate-900"
+                          className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-[5px] text-xs font-mono font-bold text-slate-900 disabled:bg-slate-100 disabled:text-slate-500"
                         >
                           {PLEF_SCORE_LABELS.map((opt) => (
                             <option key={opt.value} value={opt.value}>
@@ -735,10 +822,11 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
                       </label>
                       <textarea
                         rows={2}
+                        disabled={!isSoulOwner}
                         placeholder="Ex: Envoyer des prières régulièrement, RDV certains dimanches..."
                         value={rex}
                         onChange={(e) => setRex(e.target.value)}
-                        className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-[5px] text-xs text-slate-900"
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-[5px] text-xs text-slate-900 disabled:bg-slate-100 disabled:text-slate-500"
                       />
                       {rex.trim() && rexHasUnsavedChanges && (
                         <p className="mt-1 text-[11px] text-amber-800">
@@ -765,7 +853,7 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
                         placeholder="Ex: L'âme est ouverte à la relation d'accompagnement, partages hebdomadaires..."
                         value={report}
                         onChange={(e) => setReport(e.target.value)}
-                        disabled={!canEditReport}
+                        disabled={!canEditReport || !isSoulOwner}
                         className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-[5px] text-xs text-slate-900 disabled:bg-slate-100 disabled:text-slate-500"
                       />
                       {hasReportEditAccess && reportEditAccessExpiresAt && (
@@ -774,76 +862,75 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
                           {formatLongDateFr(reportEditAccessExpiresAt)}.
                         </p>
                       )}
-                      {canUnlockPreviousMonthReport && (
-                        <button
-                          type="button"
-                          disabled={unlockingReport}
-                          onClick={handleUnlockPreviousMonthReport}
-                          className="mt-2 px-3 py-1.5 bg-indigo-800 hover:bg-indigo-900 disabled:opacity-50 text-white rounded-[5px] font-bold"
-                        >
-                          {unlockingReport
-                            ? 'Déverrouillage...'
-                            : 'Déverrouiller pour 7 jours (Chef d’équipe)'}
-                        </button>
+                      {(canUnlockCurrentMonthReport || canUnlockAllLockedMonths) && (
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          {canUnlockCurrentMonthReport && monthlyEntry && (
+                            <button
+                              type="button"
+                              disabled={unlockingReport}
+                              onClick={() =>
+                                setPendingUnlockConfirm({
+                                  mode: 'single',
+                                  entryId: monthlyEntry.id,
+                                  message:
+                                    'Déverrouiller ce mois pendant 7 jours pour permettre à son accompagnateur de modifier le rapport ?',
+                                })
+                              }
+                              className="px-3 py-1.5 bg-indigo-800 hover:bg-indigo-900 disabled:opacity-50 text-white rounded-[5px] font-bold text-[11px]"
+                            >
+                              {unlockingReport
+                                ? 'Déverrouillage...'
+                                : 'Déverrouiller ce mois (7 jours)'}
+                            </button>
+                          )}
+                          {canUnlockAllLockedMonths && (
+                            <button
+                              type="button"
+                              disabled={unlockingReport}
+                              onClick={() =>
+                                setPendingUnlockConfirm({
+                                  mode: 'all',
+                                  message: `Déverrouiller les ${lockedSoulEntries.length} mois verrouillés de cette âme pendant 7 jours ?`,
+                                })
+                              }
+                              className="px-3 py-1.5 bg-slate-800 hover:bg-slate-900 disabled:opacity-50 text-white rounded-[5px] font-bold text-[11px]"
+                            >
+                              {unlockingReport
+                                ? 'Déverrouillage...'
+                                : `Déverrouiller tous les mois verrouillés (${lockedSoulEntries.length}) — 7 jours`}
+                            </button>
+                          )}
+                        </div>
                       )}
                       {reportEditDeadlinePassed && !canEditReport && (
                         <div className="mt-2 p-2.5 bg-amber-50 border border-amber-200 rounded-[5px] text-[11px] text-amber-950">
-                          {reportEditRequestPending ? (
+                          {!isReportOwner ? (
                             <p>
-                              Demande envoyée au Responsable le{' '}
-                              {monthlyEntry?.reportEditRequest?.requestedAt
-                                ? formatLongDateFr(monthlyEntry.reportEditRequest.requestedAt)
-                                : 'récemment'}
-                              . En attente de décision.
+                              Ce rapport est en lecture seule : seul l’accompagnateur assigné peut le modifier.
                             </p>
-                          ) : !isReportOwner ? (
-                            <p>Ce rapport est en lecture seule : seul son accompagnateur peut demander une modification.</p>
                           ) : (
-                            <>
-                              <p>
-                                Le rapport est verrouillé depuis le début du mois suivant. Demandez une ouverture temporaire au Chef d’équipe ou au Responsable.
-                                {monthlyEntry?.reportEditRequest?.status === 'rejected' &&
-                                  ' Votre demande précédente a été refusée.'}
-                              </p>
-                              {canRequestReportEdit && (
-                                <div className="mt-2 space-y-2">
-                                  <textarea
-                                    rows={2}
-                                    maxLength={1000}
-                                    value={reportEditReason}
-                                    onChange={(e) => setReportEditReason(e.target.value)}
-                                    placeholder="Motif de la demande (facultatif)"
-                                    className="w-full px-2.5 py-2 bg-white border border-amber-300 rounded-[5px] text-xs"
-                                  />
-                                  <button
-                                    type="button"
-                                    disabled={requestingReportAccess}
-                                    onClick={handleRequestLateReportEdit}
-                                    className="px-3 py-1.5 bg-amber-800 hover:bg-amber-900 disabled:opacity-50 text-white rounded-[5px] font-bold"
-                                  >
-                                    {requestingReportAccess
-                                      ? 'Envoi en cours…'
-                                      : 'Demander une ouverture au Responsable'}
-                                  </button>
-                                </div>
-                              )}
-                            </>
+                            <p>
+                              Ce rapport est verrouillé depuis le début du mois suivant. Pour effectuer une modification indispensable, veuillez{' '}
+                              <strong>demander verbalement l’autorisation à votre Chef d’équipe</strong>, qui pourra déverrouiller tous les mois concernés pour une durée de <strong>7 jours</strong>.
+                            </p>
                           )}
                         </div>
                       )}
                     </div>
                   </div>
 
-                  <div className="flex justify-end">
-                    <button
-                      type="submit"
-                      disabled={savingRow}
-                      className="inline-flex items-center space-x-1.5 px-4 py-2 bg-indigo-900 hover:bg-indigo-800 text-white rounded-[5px] text-xs font-bold"
-                    >
-                      <Save className="w-3.5 h-3.5" />
-                      <span>{savingRow ? 'Enregistrement...' : 'Enregistrer ce mois'}</span>
-                    </button>
-                  </div>
+                  {!isReadOnlySupervisorView && (
+                    <div className="flex justify-end">
+                      <button
+                        type="submit"
+                        disabled={savingRow}
+                        className="inline-flex items-center space-x-1.5 px-4 py-2 bg-indigo-900 hover:bg-indigo-800 text-white rounded-[5px] text-xs font-bold disabled:opacity-50"
+                      >
+                        <Save className="w-3.5 h-3.5" />
+                        <span>{savingRow ? 'Enregistrement...' : 'Enregistrer ce mois'}</span>
+                      </button>
+                    </div>
+                  )}
                 </form>
 
                 {/* Historique Tableau de bord de cette âme */}
@@ -927,14 +1014,18 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
                                 </span>
                               </td>
                               <td className="py-2 px-3 text-center">
-                                <button
-                                  type="button"
-                                  onClick={() => deleteMonthlyFollowUp(row.id)}
-                                  title="Supprimer cette ligne"
-                                  className="p-1 text-slate-400 hover:text-rose-700"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
+                                {!isReadOnlySupervisorView ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => deleteMonthlyFollowUp(row.id)}
+                                    title="Supprimer cette ligne"
+                                    className="p-1 text-slate-400 hover:text-rose-700"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                ) : (
+                                  <span className="text-[10px] text-slate-400">—</span>
+                                )}
                               </td>
                             </tr>
                           );
@@ -964,6 +1055,12 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
                 )}
 
                 <form onSubmit={handleSaveDiscipleship} className="space-y-4">
+                  <fieldset
+                    disabled={isReadOnlySupervisorView}
+                    className={`space-y-4 border-0 p-0 m-0 min-w-0 ${
+                      isReadOnlySupervisorView ? 'opacity-70' : ''
+                    }`}
+                  >
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                     <div>
                       <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">
@@ -1016,77 +1113,103 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
                       </select>
                     </div>
 
-                    {showCourseCriteria && (
-                      <>
-                        <div>
-                          <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">
-                            Cours de base
-                          </label>
-                          <select
-                            value={basicCourse}
-                            onChange={(e) => {
-                              setBasicCourse(e.target.value as CourseProgress);
-                              setBasicCourseDateIso(toIsoDateInput());
-                            }}
-                            className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-[5px] text-xs font-semibold text-slate-900"
-                          >
-                            {COURSE_STATUS_OPTIONS.map((opt) => (
-                              <option key={opt} value={opt}>
-                                {opt}
-                              </option>
-                            ))}
-                          </select>
-                          {basicCourseChanged && (
-                            <div className="mt-2">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">
+                        Cours de base
+                      </label>
+                      <select
+                        value={basicCourse}
+                        onChange={(e) => {
+                          setBasicCourse(e.target.value as CourseProgress);
+                        }}
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-[5px] text-xs font-semibold text-slate-900"
+                      >
+                        {COURSE_STATUS_OPTIONS.map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                      {(basicCourse === 'En cours' || basicCourse === 'Validé') && (
+                        <div className="mt-2 space-y-2">
+                          <div>
+                            <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">
+                              Date « En cours »{basicCourse === 'En cours' ? ' *' : ''}
+                            </label>
+                            <input
+                              type="date"
+                              required={basicCourse === 'En cours'}
+                              value={basicCourseInProgressDateIso}
+                              onChange={(e) => setBasicCourseInProgressDateIso(e.target.value)}
+                              className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-[5px] text-xs"
+                            />
+                          </div>
+                          {basicCourse === 'Validé' && (
+                            <div>
                               <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">
-                                Date du passage à « {basicCourse} » *
+                                Date « Validé » *
                               </label>
                               <input
                                 type="date"
                                 required
-                                value={basicCourseDateIso}
-                                onChange={(e) => setBasicCourseDateIso(e.target.value)}
+                                value={basicCourseValidatedDateIso}
+                                onChange={(e) => setBasicCourseValidatedDateIso(e.target.value)}
                                 className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-[5px] text-xs"
                               />
                             </div>
                           )}
                         </div>
+                      )}
+                    </div>
 
-                        <div>
-                          <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">
-                            Catéchisme
-                          </label>
-                          <select
-                            value={catechism}
-                            onChange={(e) => {
-                              setCatechism(e.target.value as CourseProgress);
-                              setCatechismDateIso(toIsoDateInput());
-                            }}
-                            className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-[5px] text-xs font-semibold text-slate-900"
-                          >
-                            {COURSE_STATUS_OPTIONS.map((opt) => (
-                              <option key={opt} value={opt}>
-                                {opt}
-                              </option>
-                            ))}
-                          </select>
-                          {catechismChanged && (
-                            <div className="mt-2">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">
+                        Catéchisme
+                      </label>
+                      <select
+                        value={catechism}
+                        onChange={(e) => {
+                          setCatechism(e.target.value as CourseProgress);
+                        }}
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-[5px] text-xs font-semibold text-slate-900"
+                      >
+                        {COURSE_STATUS_OPTIONS.map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                      {(catechism === 'En cours' || catechism === 'Validé') && (
+                        <div className="mt-2 space-y-2">
+                          <div>
+                            <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">
+                              Date « En cours »{catechism === 'En cours' ? ' *' : ''}
+                            </label>
+                            <input
+                              type="date"
+                              required={catechism === 'En cours'}
+                              value={catechismInProgressDateIso}
+                              onChange={(e) => setCatechismInProgressDateIso(e.target.value)}
+                              className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-[5px] text-xs"
+                            />
+                          </div>
+                          {catechism === 'Validé' && (
+                            <div>
                               <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">
-                                Date du passage à « {catechism} » *
+                                Date « Validé » *
                               </label>
                               <input
                                 type="date"
                                 required
-                                value={catechismDateIso}
-                                onChange={(e) => setCatechismDateIso(e.target.value)}
+                                value={catechismValidatedDateIso}
+                                onChange={(e) => setCatechismValidatedDateIso(e.target.value)}
                                 className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-[5px] text-xs"
                               />
                             </div>
                           )}
                         </div>
-                      </>
-                    )}
+                      )}
+                    </div>
                   </div>
 
                   {qualityChanged && (
@@ -1321,16 +1444,19 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
                     </div>
                   ) : null}
 
-                  <div className="flex justify-end">
-                    <button
-                      type="submit"
-                      disabled={savingDisc}
-                      className="inline-flex items-center space-x-1.5 px-4 py-2 bg-indigo-900 hover:bg-indigo-800 text-white rounded-[5px] text-xs font-bold"
-                    >
-                      <Save className="w-3.5 h-3.5" />
-                      <span>{savingDisc ? 'Sauvegarde...' : 'Enregistrer Discipolat'}</span>
-                    </button>
-                  </div>
+                  {!isReadOnlySupervisorView && (
+                    <div className="flex justify-end">
+                      <button
+                        type="submit"
+                        disabled={savingDisc}
+                        className="inline-flex items-center space-x-1.5 px-4 py-2 bg-indigo-900 hover:bg-indigo-800 text-white rounded-[5px] text-xs font-bold disabled:opacity-50"
+                      >
+                        <Save className="w-3.5 h-3.5" />
+                        <span>{savingDisc ? 'Sauvegarde...' : 'Enregistrer Discipolat'}</span>
+                      </button>
+                    </div>
+                  )}
+                  </fieldset>
                 </form>
               </div>
             </>
@@ -1456,6 +1582,68 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Pop-up confirmation OUI / NON pour l'enregistrement d'un rapport */}
+      {pendingReportConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-2xs">
+          <div className="bg-white rounded-[5px] max-w-md w-full p-5 border border-slate-300 shadow-xl space-y-4">
+            <h3 className="text-sm font-bold text-slate-900 uppercase">
+              {pendingReportConfirm.isOverwrite
+                ? 'Avertissement : rapport existant'
+                : 'Confirmer l’enregistrement du rapport'}
+            </h3>
+            <p className="text-xs text-slate-700 leading-relaxed">
+              {pendingReportConfirm.message}
+            </p>
+            <div className="flex items-center justify-end space-x-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setPendingReportConfirm(null)}
+                className="px-4 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-800 rounded-[5px] text-xs font-bold"
+              >
+                NON
+              </button>
+              <button
+                type="button"
+                onClick={executeSaveMonthlyEntry}
+                className="px-4 py-1.5 bg-indigo-900 hover:bg-indigo-800 text-white rounded-[5px] text-xs font-bold"
+              >
+                OUI
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Pop-up confirmation OUI / NON pour le déverrouillage Chef d'équipe */}
+      {pendingUnlockConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-2xs">
+          <div className="bg-white rounded-[5px] max-w-md w-full p-5 border border-slate-300 shadow-xl space-y-4">
+            <h3 className="text-sm font-bold text-slate-900 uppercase">
+              Confirmation de déverrouillage (7 jours)
+            </h3>
+            <p className="text-xs text-slate-700 leading-relaxed">
+              {pendingUnlockConfirm.message}
+            </p>
+            <div className="flex items-center justify-end space-x-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setPendingUnlockConfirm(null)}
+                className="px-4 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-800 rounded-[5px] text-xs font-bold"
+              >
+                NON
+              </button>
+              <button
+                type="button"
+                onClick={executeUnlockConfirm}
+                className="px-4 py-1.5 bg-indigo-900 hover:bg-indigo-800 text-white rounded-[5px] text-xs font-bold"
+              >
+                OUI
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

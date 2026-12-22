@@ -59,6 +59,8 @@ export const TeamsAndHostsManager: React.FC = () => {
   const isChefEquipe = currentHost?.role === "Chef d'équipe";
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [hostModalError, setHostModalError] = useState<string | null>(null);
+  const [teamModalError, setTeamModalError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [sessionPasswords, setSessionPasswords] = useState<Record<string, string>>({});
   const [lastSetCredentials, setLastSetCredentials] = useState<{
@@ -97,6 +99,7 @@ export const TeamsAndHostsManager: React.FC = () => {
   const [showHostPassword, setShowHostPassword] = useState(true);
   const [hSubRole, setHSubRole] = useState<HostSubRole>('Accompagnateur');
   const [hTeamId, setHTeamId] = useState('');
+  const [hCreationDateIso, setHCreationDateIso] = useState<string>(() => toIsoDateInput());
 
   // Suspension / Reinstatement modal (Host or Team)
   const [suspensionModal, setSuspensionModal] = useState<{
@@ -139,10 +142,21 @@ export const TeamsAndHostsManager: React.FC = () => {
     [hosts, editingHost]
   );
 
-  // Chefs d'équipe disponibles pour diriger une équipe
+  const normalizeTeamLabel = (value?: string) => (value || '').trim().toLowerCase();
+  const isHostInTeam = (h: HostUser, teamId?: string, teamName?: string) => {
+    if (teamId && h.teamId === teamId) return true;
+    if (!h.teamId && teamName && normalizeTeamLabel(h.teamName) === normalizeTeamLabel(teamName)) {
+      return true;
+    }
+    return false;
+  };
+
+  // Chefs d'équipe et Responsables disponibles pour diriger une équipe
   const eligibleChefs = useMemo(() => {
     return hosts.filter((h) => {
-      if (h.role !== "Chef d'équipe" || h.status !== 'active') return false;
+      if ((h.role !== "Chef d'équipe" && h.role !== 'Responsable') || h.status !== 'active') {
+        return false;
+      }
       const alreadyLeading = teams.find(
         (t) => t.leaderId === h.id && (!editingTeam || t.id !== editingTeam.id)
       );
@@ -151,7 +165,12 @@ export const TeamsAndHostsManager: React.FC = () => {
   }, [hosts, teams, editingTeam]);
 
   const anyChefExists = useMemo(
-    () => hosts.some((h) => h.role === "Chef d'équipe" && h.status === 'active'),
+    () =>
+      hosts.some(
+        (h) =>
+          (h.role === "Chef d'équipe" || h.role === 'Responsable') &&
+          h.status === 'active'
+      ),
     [hosts]
   );
 
@@ -159,7 +178,9 @@ export const TeamsAndHostsManager: React.FC = () => {
     if (isResponsable) return hosts;
     if (isChefEquipe && currentHost) {
       return hosts.filter(
-        (h) => h.teamId === currentHost.teamId && h.role === 'Accompagnateur'
+        (h) =>
+          isHostInTeam(h, currentHost.teamId, currentHost.teamName) &&
+          (h.role === 'Accompagnateur' || h.role === 'Invité')
       );
     }
     return [];
@@ -181,6 +202,7 @@ export const TeamsAndHostsManager: React.FC = () => {
 
   const openCreateHost = () => {
     setErrorMsg(null);
+    setHostModalError(null);
     setEditingHost(null);
     setHLastName('');
     setHFirstNames('');
@@ -197,11 +219,13 @@ export const TeamsAndHostsManager: React.FC = () => {
     setShowHostPassword(true);
     setHSubRole('Accompagnateur');
     setHTeamId(isChefEquipe && currentHost?.teamId ? currentHost.teamId : '');
+    setHCreationDateIso(toIsoDateInput());
     setShowHostModal(true);
   };
 
   const openEditHost = (h: HostUser) => {
     setErrorMsg(null);
+    setHostModalError(null);
     setEditingHost(h);
     setHLastName(h.lastName);
     setHFirstNames(h.firstNames);
@@ -219,6 +243,7 @@ export const TeamsAndHostsManager: React.FC = () => {
     setShowHostPassword(true);
     setHSubRole(h.subRole);
     setHTeamId(h.teamId || '');
+    setHCreationDateIso(h.createdAt ? toIsoDateInput(h.createdAt, true) : toIsoDateInput());
     setShowHostModal(true);
   };
 
@@ -251,6 +276,7 @@ export const TeamsAndHostsManager: React.FC = () => {
   const handleSaveHost = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    setHostModalError(null);
     setSuccessMsg(null);
 
     const role = mapSubRoleToAccountRole(hSubRole);
@@ -261,7 +287,7 @@ export const TeamsAndHostsManager: React.FC = () => {
       hQuartierSelect === OTHER_OPTION_LABEL ? toTitleCaseWords(hCustomQuartier.trim()) : hQuartierSelect;
 
     if (!finalCommune || !finalQuartier) {
-      setErrorMsg('Veuillez renseigner la Commune et le Quartier / Secteur.');
+      setHostModalError('Veuillez renseigner la Commune et le Quartier / Secteur.');
       return;
     }
 
@@ -281,6 +307,7 @@ export const TeamsAndHostsManager: React.FC = () => {
           role,
           subRole: hSubRole,
           teamId: assignedTeam,
+          createdAt: hCreationDateIso || undefined,
           newPassword: cleanPw || undefined,
         });
         if (cleanPw) {
@@ -308,6 +335,7 @@ export const TeamsAndHostsManager: React.FC = () => {
           role,
           subRole: hSubRole,
           teamId: assignedTeam,
+          createdAt: hCreationDateIso || undefined,
         });
         if (cleanPw) {
           setSessionPasswords((prev) => ({ ...prev, [newHostId]: cleanPw }));
@@ -321,8 +349,11 @@ export const TeamsAndHostsManager: React.FC = () => {
         setSuccessMsg(`Hôte d'accueil ${hFirstNames} ${hLastName} créé avec succès.`);
       }
       setShowHostModal(false);
+      setHostModalError(null);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Erreur lors de la sauvegarde.');
+      const msg = err instanceof Error ? err.message : 'Erreur lors de la sauvegarde.';
+      setHostModalError(msg);
+      setErrorMsg(msg);
     }
   };
 
@@ -372,15 +403,16 @@ export const TeamsAndHostsManager: React.FC = () => {
 
   const openCreateTeam = () => {
     setErrorMsg(null);
+    setTeamModalError(null);
     if (!anyChefExists) {
       setErrorMsg(
-        "La création d'une équipe d'accompagnement nécessite d'avoir d'abord créé au moins un hôte avec le profil « Chef d'équipe »."
+        "La création d'une équipe d'accompagnement nécessite d'avoir au moins un Chef d'équipe ou Responsable actif."
       );
       return;
     }
     if (eligibleChefs.length === 0) {
       setErrorMsg(
-        "Tous les Chefs d'équipe actifs dirigent déjà une équipe. Créez d'abord un nouveau Chef d'équipe."
+        "Tous les Chefs d'équipe et Responsables actifs dirigent déjà une équipe. Créez d'abord un nouveau Chef d'équipe."
       );
       return;
     }
@@ -392,6 +424,7 @@ export const TeamsAndHostsManager: React.FC = () => {
 
   const openEditTeam = (team: AccompanimentTeam) => {
     setErrorMsg(null);
+    setTeamModalError(null);
     setEditingTeam(team);
     setTeamName(team.name);
     setTeamLeaderId(team.leaderId);
@@ -401,6 +434,7 @@ export const TeamsAndHostsManager: React.FC = () => {
   const handleSaveTeam = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    setTeamModalError(null);
     setSuccessMsg(null);
     try {
       if (editingTeam) {
@@ -412,7 +446,9 @@ export const TeamsAndHostsManager: React.FC = () => {
       }
       setShowTeamModal(false);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Erreur équipe.');
+      const msg = err instanceof Error ? err.message : 'Erreur équipe.';
+      setTeamModalError(msg);
+      setErrorMsg(msg);
     }
   };
 
@@ -547,7 +583,9 @@ export const TeamsAndHostsManager: React.FC = () => {
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
               {teams.map((t) => {
-                const members = hosts.filter((h) => h.teamId === t.id && h.status === 'active');
+                const members = hosts.filter(
+                  (h) => isHostInTeam(h, t.id, t.name) && h.status === 'active'
+                );
                 const assignedSoulsCount = souls.filter((s) => s.assignedTeamId === t.id).length;
                 return (
                   <div
@@ -591,6 +629,7 @@ export const TeamsAndHostsManager: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => {
+                          setTeamModalError(null);
                           setDetailTeamId(t.id);
                           setMemberToAddId('');
                         }}
@@ -695,7 +734,9 @@ export const TeamsAndHostsManager: React.FC = () => {
                         {h.lastName} {h.firstNames}
                       </div>
                       {h.birthDateShort && (
-                        <div className="text-[10px] text-slate-500">{h.birthDateShort}</div>
+                        <div className="text-[10px] text-slate-500">
+                          {formatShortDateFr(h.birthDateShort)}
+                        </div>
                       )}
                     </td>
                     <td className="py-2.5 px-3 border-r border-slate-200 whitespace-nowrap font-medium text-slate-700">
@@ -814,8 +855,8 @@ export const TeamsAndHostsManager: React.FC = () => {
                           h.id !== currentHost?.id &&
                           (isResponsable ||
                             (isChefEquipe &&
-                              h.role === 'Accompagnateur' &&
-                              h.teamId === currentHost?.teamId)) && (
+                              (h.role === 'Accompagnateur' || h.role === 'Invité') &&
+                              isHostInTeam(h, currentHost?.teamId, currentHost?.teamName))) && (
                             <button
                               type="button"
                               onClick={() => setHostToDelete(h)}
@@ -860,7 +901,9 @@ export const TeamsAndHostsManager: React.FC = () => {
             </div>
 
             {(() => {
-              const members = hosts.filter((h) => h.teamId === detailTeam.id);
+              const members = hosts.filter((h) =>
+                isHostInTeam(h, detailTeam.id, detailTeam.name)
+              );
               const teamSouls = souls.filter((s) => s.assignedTeamId === detailTeam.id);
               const memberIds = new Set(members.map((m) => m.id));
               const teamReceptions = souls.filter(
@@ -876,12 +919,17 @@ export const TeamsAndHostsManager: React.FC = () => {
               const availableToAdd = hosts.filter(
                 (h) =>
                   h.status === 'active' &&
-                  h.teamId !== detailTeam.id &&
+                  !isHostInTeam(h, detailTeam.id, detailTeam.name) &&
                   !teams.some((t) => t.leaderId === h.id)
               );
 
               return (
                 <div className="p-5 space-y-5 overflow-y-auto text-xs">
+                  {teamModalError && (
+                    <div className="p-3 bg-rose-50 border border-rose-300 rounded-[5px] text-xs font-semibold text-rose-900">
+                      {teamModalError}
+                    </div>
+                  )}
                   {/* Statistiques globales de l'équipe */}
                   <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
                     <div className="p-3 bg-slate-50 border border-slate-200 rounded-[5px]">
@@ -985,9 +1033,19 @@ export const TeamsAndHostsManager: React.FC = () => {
                         disabled={!memberToAddId}
                         onClick={async () => {
                           if (!memberToAddId) return;
-                          await assignHostToTeam(memberToAddId, detailTeam.id);
-                          setMemberToAddId('');
-                          setSuccessMsg("Membre ajouté à l'équipe.");
+                          setTeamModalError(null);
+                          setErrorMsg(null);
+                          try {
+                            await assignHostToTeam(memberToAddId, detailTeam.id);
+                            setMemberToAddId('');
+                            setSuccessMsg("Membre ajouté à l'équipe.");
+                          } catch (err) {
+                            const msg =
+                              err instanceof Error
+                                ? err.message
+                                : "Impossible d'ajouter ce membre.";
+                            setTeamModalError(msg);
+                          }
                         }}
                         className="px-3 py-1.5 bg-indigo-900 text-white rounded-[5px] font-bold disabled:opacity-40"
                       >
@@ -1073,10 +1131,19 @@ export const TeamsAndHostsManager: React.FC = () => {
                                     <button
                                       type="button"
                                       onClick={async () => {
-                                        await assignHostToTeam(m.id, '');
-                                        setSuccessMsg(
-                                          `${m.firstNames} ${m.lastName} retiré(e) de l'équipe.`
-                                        );
+                                        setTeamModalError(null);
+                                        try {
+                                          await assignHostToTeam(m.id, '');
+                                          setSuccessMsg(
+                                            `${m.firstNames} ${m.lastName} retiré(e) de l'équipe.`
+                                          );
+                                        } catch (err) {
+                                          setTeamModalError(
+                                            err instanceof Error
+                                              ? err.message
+                                              : 'Impossible de retirer ce membre.'
+                                          );
+                                        }
                                       }}
                                       className="px-2 py-0.5 bg-rose-50 hover:bg-rose-100 text-rose-800 rounded-[5px] text-[11px] font-bold"
                                     >
@@ -1119,6 +1186,12 @@ export const TeamsAndHostsManager: React.FC = () => {
                 ? `Modifier : ${editingHost.firstNames} ${editingHost.lastName}`
                 : "Créer un Hôte d'Accueil"}
             </h3>
+
+            {hostModalError && (
+              <div className="mb-3 p-3 bg-rose-50 border border-rose-300 rounded-[5px] text-xs font-semibold text-rose-900">
+                {hostModalError}
+              </div>
+            )}
 
             <form onSubmit={handleSaveHost} className="space-y-3 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1172,16 +1245,9 @@ export const TeamsAndHostsManager: React.FC = () => {
                 </div>
 
                 <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="block font-bold text-slate-700 uppercase">
-                      Date naissance
-                    </label>
-                    {hBirthDateIso && (
-                      <span className="text-[10px] font-mono text-indigo-900">
-                        {formatShortDateFr(hBirthDateIso)}
-                      </span>
-                    )}
-                  </div>
+                  <label className="block font-bold text-slate-700 uppercase mb-1">
+                    Date de naissance
+                  </label>
                   <input
                     type="date"
                     value={hBirthDateIso}
@@ -1341,7 +1407,7 @@ export const TeamsAndHostsManager: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block font-bold text-slate-700 uppercase mb-1">
                     Type d'Hôte d'accueil
@@ -1421,6 +1487,19 @@ export const TeamsAndHostsManager: React.FC = () => {
                       ))}
                     </select>
                   )}
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 uppercase mb-1">
+                    Date de création <span className="text-rose-600">*</span>
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={hCreationDateIso}
+                    onChange={(e) => setHCreationDateIso(e.target.value)}
+                    className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-[5px]"
+                  />
                 </div>
               </div>
 
@@ -1607,6 +1686,12 @@ export const TeamsAndHostsManager: React.FC = () => {
               {editingTeam ? `Modifier l'équipe : ${editingTeam.name}` : "Nouvelle Équipe d'Accompagnement"}
             </h3>
 
+            {teamModalError && (
+              <div className="mb-3 p-3 bg-rose-50 border border-rose-300 rounded-[5px] text-xs font-semibold text-rose-900">
+                {teamModalError}
+              </div>
+            )}
+
             <form onSubmit={handleSaveTeam} className="space-y-3 text-xs">
               <div>
                 <label className="block font-bold text-slate-700 uppercase mb-1">
@@ -1634,7 +1719,7 @@ export const TeamsAndHostsManager: React.FC = () => {
                 >
                   {eligibleChefs.map((c) => (
                     <option key={c.id} value={c.id}>
-                      {c.firstNames} {c.lastName} ({c.phone})
+                      {c.firstNames} {c.lastName} · {c.subRole} ({c.phone})
                     </option>
                   ))}
                 </select>

@@ -1,8 +1,15 @@
 import { CustomAlert, HostUser, MonthlyFollowUp, NewSoul } from '../types';
 import { frequencyToMonthlyScore } from '../data/churchConstants';
 import { getDayNameFr, getTomorrowDayNameFr, parseDateObject } from './date';
+import { computePlefAlertsForSoul } from './followUpAlerts';
 
-export type AutomatedAlertType = 'first_contact_j3' | 'availability_24h' | 'friday_low_freq';
+export type AutomatedAlertType =
+  | 'first_contact_j3'
+  | 'availability_24h'
+  | 'friday_low_freq'
+  | 'plef_drop'
+  | 'plef_stagnation'
+  | 'plef_missing';
 
 export interface AutomatedRelanceAlert {
   id: string;
@@ -169,6 +176,29 @@ export const computeAutomatedAlerts = (
         });
       }
     }
+
+    // 4. Alertes PLEF (chute brutale, stagnation 3 mois, saisie manquante à partir du 25)
+    computePlefAlertsForSoul(soul, followUps, now).forEach((plefAlert) => {
+      const mappedType: AutomatedAlertType =
+        plefAlert.type === 'plef-drop'
+          ? 'plef_drop'
+          : plefAlert.type === 'plef-stagnation'
+            ? 'plef_stagnation'
+            : 'plef_missing';
+      result.push({
+        id: `auto_${plefAlert.id}`,
+        type: mappedType,
+        severity: plefAlert.severity,
+        soulId: soul.id,
+        soulName: soulFullName,
+        soulPhone: soul.phoneNumber,
+        teamName: soul.assignedTeamName,
+        accompagnateurId: soul.assignedAccompagnateurId,
+        accompagnateurName: soul.assignedAccompagnateurName,
+        title: plefAlert.title,
+        detail: plefAlert.message,
+      });
+    });
   }
 
   return result;

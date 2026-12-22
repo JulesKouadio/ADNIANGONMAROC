@@ -12,6 +12,7 @@
     "test:discipleship": "node --import tsx --test tests/discipleship.test.ts",
     "test:report-editing": "node --import tsx --test tests/reportEditing.test.ts",
     "test:follow-up-reminders": "node --import tsx --test tests/followUpReminders.test.ts",
+    "test:follow-up-alerts": "node --import tsx --test tests/followUpAlerts.test.ts",
     "test:statistics-access": "node --import tsx --test tests/statisticsAccess.test.ts",
     "test:rules": "node --test tests/firestore.rules.test.mjs"
   },

@@ -23,10 +23,19 @@ export const DashboardStats: React.FC = () => {
       ? hosts
       : [currentHost, ...hosts];
     return allHosts
-      .filter(
-        (host) =>
-          host.status === 'active' && canViewIndividualHostStats(currentHost, host)
-      )
+      .filter((host) => {
+        if (host.status !== 'active') return false;
+        if (canViewIndividualHostStats(currentHost, host)) return true;
+        // Rétrocompatibilité si un ancien hôte Invité/Accompagnateur n'a que teamName sans teamId
+        return (
+          currentHost.role === "Chef d'équipe" &&
+          (host.role === 'Accompagnateur' || host.role === 'Invité') &&
+          !host.teamId &&
+          Boolean(currentHost.teamName) &&
+          (host.teamName || '').trim().toLowerCase() ===
+            (currentHost.teamName || '').trim().toLowerCase()
+        );
+      })
       .sort((a, b) =>
         `${a.lastName} ${a.firstNames}`.localeCompare(`${b.lastName} ${b.firstNames}`)
       );
@@ -43,7 +52,14 @@ export const DashboardStats: React.FC = () => {
 
   const statsSouls = useMemo(() => {
     if (viewMode === 'team') {
-      return selectedTeam ? souls.filter((soul) => soul.assignedTeamId === selectedTeam.id) : [];
+      if (!selectedTeam) return [];
+      const targetName = selectedTeam.name.trim().toLowerCase();
+      return souls.filter(
+        (soul) =>
+          soul.assignedTeamId === selectedTeam.id ||
+          (!soul.assignedTeamId &&
+            (soul.assignedTeamName || '').trim().toLowerCase() === targetName)
+      );
     }
     if (viewMode === 'individual') {
       return selectedHost
@@ -59,9 +75,13 @@ export const DashboardStats: React.FC = () => {
 
   const statsFollowUps = useMemo(() => {
     if (viewMode === 'team') {
-      return selectedTeam
-        ? followUps.filter((entry) => entry.teamId === selectedTeam.id)
-        : [];
+      if (!selectedTeam) return [];
+      const targetName = selectedTeam.name.trim().toLowerCase();
+      return followUps.filter(
+        (entry) =>
+          entry.teamId === selectedTeam.id ||
+          (!entry.teamId && (entry.teamName || '').trim().toLowerCase() === targetName)
+      );
     }
     if (viewMode === 'individual') {
       return selectedHost

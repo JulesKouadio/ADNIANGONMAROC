@@ -1,7 +1,8 @@
 import React, { FormEvent, useEffect, useMemo, useState } from 'react';
-import { Bell, Calendar, CheckCircle2, Clock, Plus } from 'lucide-react';
+import { Bell, Calendar, CheckCircle2, Clock, Plus, Send } from 'lucide-react';
 import { useChurch } from '../context/ChurchContext';
 import { FollowUpReminder, NewSoul, ReminderRecurrence } from '../types';
+import { formatPhone10Digits, normalizePhone } from '../utils/crypto';
 import { formatShortDateFr } from '../utils/date';
 import { getAutomaticFollowUpAlerts } from '../utils/followUpAlerts';
 
@@ -45,11 +46,20 @@ export const FollowUpAlertsPanel: React.FC<FollowUpAlertsPanelProps> = ({
   const [description, setDescription] = useState('');
   const [soulId, setSoulId] = useState('');
   const [recurrence, setRecurrence] = useState<ReminderRecurrence>('none');
+  const [whatsappPhone, setWhatsappPhone] = useState(() =>
+    currentHost?.phone ? formatPhone10Digits(currentHost.phone) : ''
+  );
   const [saving, setSaving] = useState(false);
   const [completingId, setCompletingId] = useState<string | null>(null);
   const [deactivatingId, setDeactivatingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (currentHost?.phone && !whatsappPhone) {
+      setWhatsappPhone(formatPhone10Digits(currentHost.phone));
+    }
+  }, [currentHost?.phone]);
 
   useEffect(() => {
     const timerId = window.setInterval(() => setNowMs(Date.now()), 60_000);
@@ -81,6 +91,7 @@ export const FollowUpAlertsPanel: React.FC<FollowUpAlertsPanelProps> = ({
         description,
         soulId: soulId || undefined,
         recurrence,
+        whatsappPhone,
       });
       setDate('');
       setDescription('');
@@ -137,7 +148,7 @@ export const FollowUpAlertsPanel: React.FC<FollowUpAlertsPanelProps> = ({
             Alertes de relance
           </h2>
           <p className="text-[11px] text-slate-500 mt-1">
-            Alertes calculées dans l’application; elles s’affichent lorsque vous l’ouvrez.
+            Les alertes automatiques et libres s’affichent à l’ouverture de l’application. Les notifications WhatsApp automatiques en arrière-plan nécessitent un service serveur dédié (WhatsApp Business API) ; un lien d’envoi direct est disponible sur chaque alerte libre.
           </p>
         </div>
       </div>
@@ -159,22 +170,39 @@ export const FollowUpAlertsPanel: React.FC<FollowUpAlertsPanelProps> = ({
           {automaticAlerts.length === 0 ? (
             <p className="text-xs text-slate-500 italic">Aucune alerte automatique à traiter.</p>
           ) : (
-            automaticAlerts.map((alert) => (
-              <button
-                type="button"
-                key={alert.id}
-                onClick={() => onSelectSoul(alert.soulId)}
-                className="w-full text-left p-3 bg-amber-50 border border-amber-200 rounded-[5px] hover:bg-amber-100"
-              >
-                <span className="flex items-center justify-between gap-2">
-                  <strong className="text-xs text-amber-950">{alert.soulName || 'Âme'}</strong>
-                  <span className="text-[10px] font-semibold text-amber-800">
-                    {formatShortDateFr(alert.date)}
+            automaticAlerts.map((alert) => {
+              const isHigh = alert.severity === 'high';
+              return (
+                <button
+                  type="button"
+                  key={alert.id}
+                  onClick={() => onSelectSoul(alert.soulId)}
+                  className={`w-full text-left p-3 border rounded-[5px] ${
+                    isHigh
+                      ? 'bg-rose-50 border-rose-200 hover:bg-rose-100'
+                      : 'bg-amber-50 border-amber-200 hover:bg-amber-100'
+                  }`}
+                >
+                  <span className="flex items-center justify-between gap-2">
+                    <strong className={`text-xs ${isHigh ? 'text-rose-950' : 'text-amber-950'}`}>
+                      {alert.soulName || 'Âme'}
+                    </strong>
+                    <span
+                      className={`text-[10px] font-semibold ${
+                        isHigh ? 'text-rose-800' : 'text-amber-800'
+                      }`}
+                    >
+                      {formatShortDateFr(alert.date)}
+                    </span>
                   </span>
-                </span>
-                <span className="block text-xs text-amber-900 mt-1">{alert.message}</span>
-              </button>
-            ))
+                  <span
+                    className={`block text-xs mt-1 ${isHigh ? 'text-rose-900' : 'text-amber-900'}`}
+                  >
+                    {alert.message}
+                  </span>
+                </button>
+              );
+            })
           )}
         </div>
 
@@ -215,6 +243,24 @@ export const FollowUpAlertsPanel: React.FC<FollowUpAlertsPanelProps> = ({
                       ) : (
                         reminder.soulName
                       )}
+                    </p>
+                  )}
+                  {reminder.whatsappPhone && (
+                    <p className="text-[11px] text-slate-600 mt-1 flex items-center gap-2 flex-wrap">
+                      <span>
+                        WhatsApp : <strong className="font-mono">{reminder.whatsappPhone}</strong>
+                      </span>
+                      <a
+                        href={`https://wa.me/${normalizePhone(reminder.whatsappPhone)}?text=${encodeURIComponent(
+                          `Rappel suivi (${formatShortDateFr(reminder.date)})${reminder.soulName ? ` - ${reminder.soulName}` : ''} : ${reminder.description}`
+                        )}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-emerald-700 font-bold hover:underline"
+                      >
+                        <Send className="w-3 h-3" />
+                        Ouvrir WhatsApp
+                      </a>
                     </p>
                   )}
                   {reminder.recurrence && reminder.recurrence !== 'none' && (
@@ -258,7 +304,7 @@ export const FollowUpAlertsPanel: React.FC<FollowUpAlertsPanelProps> = ({
 
       <form onSubmit={handleCreateReminder} className="pt-3 border-t border-slate-200 space-y-3">
         <h3 className="text-xs font-bold uppercase text-slate-700">Créer une alerte libre</h3>
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-3">
           <div>
             <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
               Date *
@@ -287,6 +333,20 @@ export const FollowUpAlertsPanel: React.FC<FollowUpAlertsPanelProps> = ({
                 </option>
               ))}
             </select>
+          </div>
+          <div>
+            <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
+              Numéro WhatsApp *
+            </label>
+            <input
+              type="tel"
+              required
+              inputMode="numeric"
+              value={whatsappPhone}
+              onChange={(event) => setWhatsappPhone(formatPhone10Digits(event.target.value))}
+              placeholder="07 00 11 22 33"
+              className="w-full px-3 py-2 bg-white border border-slate-300 rounded-[5px] text-xs font-mono"
+            />
           </div>
           <div>
             <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">

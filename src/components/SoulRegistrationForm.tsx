@@ -76,6 +76,7 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
 }) => {
   const {
     currentHost,
+    teams,
     findSoulByPhone,
     generateProvisionalPhone,
     addNewSoul,
@@ -83,7 +84,14 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
   } = useChurch();
 
   const isEditing = Boolean(editingSoul);
-  const hostHasTeam = Boolean(currentHost?.teamId);
+  const hostHasTeam = Boolean(
+    currentHost?.teamId ||
+      (currentHost?.teamName &&
+        teams.some(
+          (t) => t.name.trim().toLowerCase() === currentHost.teamName!.trim().toLowerCase()
+        ))
+  );
+  const isBlockedNoTeam = !isEditing && !hostHasTeam;
 
   // Mode Express / Long
   const [accueilMode, setAccueilMode] = useState<AccueilMode>(
@@ -192,6 +200,9 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
   );
   const [visitRefusalReason, setVisitRefusalReason] = useState<string>(
     editingSoul?.visitRefusalReason || ''
+  );
+  const [nextContactDateIso, setNextContactDateIso] = useState<string>(
+    editingSoul?.nextContactDate ? toIsoDateInput(editingSoul.nextContactDate, false) : ''
   );
 
   // 5. Contexte d'arrivée (Accueil long)
@@ -309,6 +320,9 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
       }
 
       setVisitRefusalReason(editingSoul.visitRefusalReason || '');
+      setNextContactDateIso(
+        editingSoul.nextContactDate ? toIsoDateInput(editingSoul.nextContactDate, false) : ''
+      );
       setArrivalContext(editingSoul.arrivalContext || 'Librement');
       setArrivalSubContext(editingSoul.arrivalSubContext || '');
       setArrivalReferrerName(editingSoul.arrivalReferrerName || '');
@@ -433,6 +447,7 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
     setWeekSlots([]);
     setWeekendSlots([{ day: 'Samedi', startTime: '16h00', endTime: '18h00' }]);
     setVisitRefusalReason('');
+    setNextContactDateIso('');
     setArrivalContext('Librement');
     setArrivalSubContext('');
     setArrivalReferrerName('');
@@ -580,6 +595,12 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
             ? ''
             : visitRefusalReason.trim()
           : editingSoul?.visitRefusalReason || '',
+      nextContactDate:
+        accueilMode === 'long'
+          ? nextContactDateIso
+            ? formatShortDateFr(nextContactDateIso)
+            : ''
+          : editingSoul?.nextContactDate || '',
       arrivalContext: accueilMode === 'long' ? arrivalContext : editingSoul?.arrivalContext,
       arrivalSubContext:
         accueilMode === 'long'
@@ -660,9 +681,14 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center space-x-1 bg-indigo-900 p-1 rounded-[5px] border border-indigo-800 shrink-0 self-start">
+          <div
+            className={`flex items-center space-x-1 bg-indigo-900 p-1 rounded-[5px] border border-indigo-800 shrink-0 self-start ${
+              isBlockedNoTeam ? 'opacity-50 pointer-events-none select-none' : ''
+            }`}
+          >
             <button
               type="button"
+              disabled={isBlockedNoTeam}
               onClick={() => setAccueilMode('express')}
               className={`px-3 py-1.5 text-xs font-bold rounded-[5px] transition ${
                 accueilMode === 'express'
@@ -674,6 +700,7 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
             </button>
             <button
               type="button"
+              disabled={isBlockedNoTeam}
               onClick={() => setAccueilMode('long')}
               className={`px-3 py-1.5 text-xs font-bold rounded-[5px] transition ${
                 accueilMode === 'long'
@@ -725,6 +752,12 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
       )}
 
       <form onSubmit={handleSubmit} className="space-y-5">
+        <fieldset
+          disabled={isBlockedNoTeam}
+          className={`space-y-5 border-0 p-0 m-0 min-w-0 ${
+            isBlockedNoTeam ? 'opacity-50 pointer-events-none select-none' : ''
+          }`}
+        >
         {/* 1. Contexte d'accueil */}
         <div className="bg-white rounded-[5px] p-5 border border-slate-200 shadow-2xs">
           <h2 className="text-sm font-bold uppercase tracking-wider text-indigo-950 border-b border-slate-200 pb-2.5 mb-4">
@@ -1026,9 +1059,9 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
             </div>
           )}
 
-          {/* Nom, Prénoms, Sexe, Date de naissance, Tranche */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-            <div>
+          {/* Nom, Prénoms, Sexe, Date de naissance, Âge, Tranche d'âge */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4 items-end">
+            <div className="lg:col-span-2">
               <label className="block text-xs font-bold text-slate-700 uppercase mb-1.5">
                 Nom <span className="text-rose-600">*</span>
               </label>
@@ -1039,13 +1072,13 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
                   placeholder="Ex: KOUASSI"
                   value={lastName}
                   onChange={(e) => setLastName(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-[5px] text-xs font-medium text-slate-900 uppercase outline-none focus:bg-white focus:border-indigo-700"
+                  className="w-full h-[38px] px-3 py-2 bg-slate-50 border border-slate-300 rounded-[5px] text-xs font-medium text-slate-900 uppercase outline-none focus:bg-white focus:border-indigo-700"
                 />
                 <User className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-2.5 pointer-events-none" />
               </div>
             </div>
 
-            <div>
+            <div className="lg:col-span-2">
               <label className="block text-xs font-bold text-slate-700 uppercase mb-1.5">
                 Prénoms <span className="text-rose-600">*</span>
               </label>
@@ -1055,11 +1088,11 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
                 placeholder="Ex: Emmanuel"
                 value={firstNames}
                 onChange={(e) => setFirstNames(toTitleCaseWords(e.target.value))}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-[5px] text-xs font-medium text-slate-900 outline-none focus:bg-white focus:border-indigo-700"
+                className="w-full h-[38px] px-3 py-2 bg-slate-50 border border-slate-300 rounded-[5px] text-xs font-medium text-slate-900 outline-none focus:bg-white focus:border-indigo-700"
               />
             </div>
 
-            <div>
+            <div className="lg:col-span-2">
               <label className="block text-xs font-bold text-slate-700 uppercase mb-1.5">
                 Sexe <span className="text-rose-600">*</span>
               </label>
@@ -1069,7 +1102,7 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
                     key={sx}
                     type="button"
                     onClick={() => setGender(sx)}
-                    className={`py-2 px-2 rounded-[5px] border text-xs font-bold transition ${
+                    className={`h-[38px] px-2 rounded-[5px] border text-xs font-bold transition ${
                       gender === sx
                         ? 'bg-indigo-900 border-indigo-900 text-white'
                         : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
@@ -1081,33 +1114,33 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
               </div>
             </div>
 
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="block text-xs font-bold text-slate-700 uppercase">
-                  Date de naissance
-                </label>
-                {birthDateIso && (
-                  <span className="text-[10px] font-mono text-indigo-900">
-                    {formatShortDateFr(birthDateIso)}
-                  </span>
-                )}
-              </div>
+            <div className="lg:col-span-2">
+              <label className="block text-xs font-bold text-slate-700 uppercase mb-1.5">
+                Date de naissance
+              </label>
               <input
                 type="date"
                 value={birthDateIso}
                 onChange={(e) => setBirthDateIso(e.target.value)}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-[5px] text-xs font-medium text-slate-900 outline-none focus:border-indigo-700"
+                className="w-full h-[38px] px-3 py-2 bg-slate-50 border border-slate-300 rounded-[5px] text-xs font-medium text-slate-900 outline-none focus:border-indigo-700"
               />
             </div>
 
-            <div>
+            <div className="lg:col-span-2">
+              <label className="block text-xs font-bold text-slate-700 uppercase mb-1.5">
+                Âge
+              </label>
+              <div className="w-full h-[38px] px-3 bg-slate-100 border border-slate-200 rounded-[5px] text-xs font-bold text-slate-900 flex items-center">
+                {computedAge !== null ? `${computedAge} ans` : '—'}
+              </div>
+            </div>
+
+            <div className="lg:col-span-2">
               <label className="block text-xs font-bold text-slate-700 uppercase mb-1.5">
                 Tranche d'âge
               </label>
-              <div className="px-3 py-2 bg-slate-100 border border-slate-200 rounded-[5px] text-xs font-bold text-indigo-950 min-h-[34px] flex items-center">
-                {computedAgeBracket
-                  ? `${computedAgeBracket} (${computedAge} ans)`
-                  : 'Saisir naissance'}
+              <div className="w-full h-[38px] px-3 bg-slate-100 border border-slate-200 rounded-[5px] text-xs font-bold text-indigo-950 flex items-center">
+                {computedAgeBracket || 'Saisir naissance'}
               </div>
             </div>
           </div>
@@ -1430,6 +1463,21 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
                     />
                   </div>
                 )}
+
+                <div className="pt-3 border-t border-slate-200 max-w-xs">
+                  <label className="block text-xs font-bold text-slate-700 uppercase mb-1.5">
+                    Date de contact souhaitée (facultatif)
+                  </label>
+                  <input
+                    type="date"
+                    value={nextContactDateIso}
+                    onChange={(e) => setNextContactDateIso(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-[5px] text-xs font-medium text-slate-900 outline-none focus:border-indigo-700"
+                  />
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Une alerte automatique s'affichera 24 h avant cette date.
+                  </p>
+                </div>
               </div>
             </div>
 
@@ -1774,7 +1822,7 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
 
           <button
             type="submit"
-            disabled={isSubmitting || isStrictDuplicate || (!isEditing && !hostHasTeam)}
+            disabled={isSubmitting || isStrictDuplicate || isBlockedNoTeam}
             className="w-full sm:w-auto px-6 py-2.5 bg-indigo-900 hover:bg-indigo-800 text-white rounded-[5px] text-xs font-bold shadow-2xs transition disabled:opacity-50"
           >
             {isSubmitting
@@ -1784,6 +1832,7 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
               : `Valider (${accueilMode === 'express' ? 'Accueil Express' : 'Accueil Long'})`}
           </button>
         </div>
+        </fieldset>
       </form>
 
       {/* Success Modal */}

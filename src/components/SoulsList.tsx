@@ -498,41 +498,62 @@ export const SoulsList: React.FC<SoulsListProps> = ({
                         )}
                       </td>
 
-                      {/* Ouverture selon l’affectation; fermeture réservée au Responsable */}
+                      {/* Ouverture selon l’affectation; fermeture réservée au Responsable (pas pour Intégré) */}
                       <td className="py-2.5 px-3 border-r border-slate-200 whitespace-nowrap">
-                        <div className="flex items-center space-x-2">
-                          {renderStateText(soul.followUpState)}
-                          {(canOpenFollowUp(currentHost, soul) || isResponsable) && (
-                            <div className="flex items-center space-x-1">
-                              {canOpenFollowUp(currentHost, soul) && soul.followUpState !== 'ouvert' && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenFollowUp(soul)}
-                                  title="Ouvrir le suivi"
-                                  className="px-1.5 py-0.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-[5px] text-[10px] font-bold inline-flex items-center space-x-0.5"
-                                >
-                                  <Unlock className="w-2.5 h-2.5" />
-                                  <span>Ouvrir</span>
-                                </button>
-                              )}
-                              {isResponsable && soul.followUpState !== 'ferme' && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setActionError(null);
-                                    setClosureReason('');
-                                    setClosureReasonOther('');
-                                    setSoulToClose(soul);
-                                  }}
-                                  title="Fermer le suivi"
-                                  className="px-1.5 py-0.5 bg-rose-700 hover:bg-rose-800 text-white rounded-[5px] text-[10px] font-bold inline-flex items-center space-x-0.5"
-                                >
-                                  <Lock className="w-2.5 h-2.5" />
-                                  <span>Fermer</span>
-                                </button>
-                              )}
+                        <div className="space-y-0.5">
+                          <div className="flex items-center space-x-2">
+                            {renderStateText(soul.followUpState)}
+                            {(canOpenFollowUp(currentHost, soul) || isResponsable) && (
+                              <div className="flex items-center space-x-1">
+                                {canOpenFollowUp(currentHost, soul) && soul.followUpState !== 'ouvert' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenFollowUp(soul)}
+                                    title="Ouvrir le suivi"
+                                    className="px-1.5 py-0.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-[5px] text-[10px] font-bold inline-flex items-center space-x-0.5"
+                                  >
+                                    <Unlock className="w-2.5 h-2.5" />
+                                    <span>Ouvrir</span>
+                                  </button>
+                                )}
+                                {isResponsable &&
+                                  soul.followUpState !== 'ferme' &&
+                                  soul.discipolat?.quality !== 'Intégré' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setActionError(null);
+                                        setClosureReason('');
+                                        setClosureReasonOther('');
+                                        setSoulToClose(soul);
+                                      }}
+                                      title="Fermer le suivi"
+                                      className="px-1.5 py-0.5 bg-rose-700 hover:bg-rose-800 text-white rounded-[5px] text-[10px] font-bold inline-flex items-center space-x-0.5"
+                                    >
+                                      <Lock className="w-2.5 h-2.5" />
+                                      <span>Fermer</span>
+                                    </button>
+                                  )}
+                              </div>
+                            )}
+                          </div>
+                          {soul.followUpState === 'ouvert' && soul.openedAtDateLong && (
+                            <div className="text-[10px] text-slate-500">
+                              Ouvert le : {soul.openedAtDateLong}
                             </div>
                           )}
+                          {soul.followUpState === 'ferme' && soul.closedAtDateLong && (
+                            <div className="text-[10px] text-rose-800">
+                              Fermé le : {soul.closedAtDateLong}
+                              {soul.closureReason ? ` · ${soul.closureReason}` : ''}
+                            </div>
+                          )}
+                          {soul.discipolat?.quality === 'Intégré' &&
+                            soul.followUpState !== 'ferme' && (
+                              <div className="text-[10px] text-indigo-800 font-medium">
+                                Fin implicite (Intégré)
+                              </div>
+                            )}
                         </div>
                       </td>
 
@@ -645,6 +666,23 @@ export const SoulsList: React.FC<SoulsListProps> = ({
                   <div>Repère : {soul.addressLandmark || '-'}</div>
                   <div>Équipe : {soul.assignedTeamName || 'Non assignée'}</div>
                   <div>Accompagnateur : {soul.assignedAccompagnateurName || 'Non assigné'}</div>
+                  {soul.followUpState === 'ouvert' && soul.openedAtDateLong && (
+                    <div className="text-[11px] text-emerald-800">
+                      Ouvert le : {soul.openedAtDateLong}
+                    </div>
+                  )}
+                  {soul.followUpState === 'ferme' && soul.closedAtDateLong && (
+                    <div className="text-[11px] text-rose-800">
+                      Fermé le : {soul.closedAtDateLong}
+                      {soul.closureReason ? ` · ${soul.closureReason}` : ''}
+                    </div>
+                  )}
+                  {soul.discipolat?.quality === 'Intégré' &&
+                    soul.followUpState !== 'ferme' && (
+                      <div className="text-[11px] text-indigo-800 font-medium">
+                        Fin implicite (Intégré)
+                      </div>
+                    )}
                 </div>
               </div>
 
@@ -676,20 +714,22 @@ export const SoulsList: React.FC<SoulsListProps> = ({
                       Ouvrir
                     </button>
                   )}
-                  {isResponsable && soul.followUpState !== 'ferme' && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActionError(null);
-                        setClosureReason('');
-                        setClosureReasonOther('');
-                        setSoulToClose(soul);
-                      }}
-                      className="px-2.5 py-1 bg-rose-700 hover:bg-rose-800 text-white rounded-[5px] text-xs font-bold"
-                    >
-                      Fermer
-                    </button>
-                  )}
+                  {isResponsable &&
+                    soul.followUpState !== 'ferme' &&
+                    soul.discipolat?.quality !== 'Intégré' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActionError(null);
+                          setClosureReason('');
+                          setClosureReasonOther('');
+                          setSoulToClose(soul);
+                        }}
+                        className="px-2.5 py-1 bg-rose-700 hover:bg-rose-800 text-white rounded-[5px] text-xs font-bold"
+                      >
+                        Fermer
+                      </button>
+                    )}
                   {soul.followUpState === 'ouvert' && (
                     <button
                       type="button"

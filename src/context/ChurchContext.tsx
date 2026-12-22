@@ -36,6 +36,7 @@ import {
   formatDateFr,
   formatLongDateFr,
   formatShortDateFr,
+  parseDateObject,
   parseDateTimestamp,
 } from '../utils/date';
 import {
@@ -53,13 +54,25 @@ import {
   requiresQualityObservation,
 } from '../utils/discipleship';
 import {
-  isPreviousReportMonth,
   hasActiveReportEditAccess,
   isReportEditDeadlinePassed,
 } from '../utils/reportEditing';
 import { canReviewRex } from '../utils/rexApproval';
 import { canOpenFollowUp } from '../utils/followUpPermissions';
 import { getNextReminderDate } from '../utils/followUpReminders';
+
+const normalizeTeamLabel = (value?: string) => (value || '').trim().toLowerCase();
+const isHostMatchingTeam = (
+  host: Pick<HostUser, 'teamId' | 'teamName'>,
+  teamId?: string,
+  teamName?: string
+): boolean => {
+  if (teamId && host.teamId === teamId) return true;
+  if (!host.teamId && teamName && normalizeTeamLabel(host.teamName) === normalizeTeamLabel(teamName)) {
+    return true;
+  }
+  return false;
+};
 
 function stripUndefined<T extends Record<string, any>>(obj: T): T {
   const result: Record<string, any> = {};
@@ -263,10 +276,11 @@ interface ChurchContextType {
     role: AccountRole;
     subRole: HostSubRole;
     teamId?: string;
+    createdAt?: string;
   }) => Promise<string>;
   updateHost: (
     hostId: string,
-    updates: Partial<Omit<HostUser, 'id' | 'createdAt'>> & { newPassword?: string }
+    updates: Partial<Omit<HostUser, 'id'>> & { newPassword?: string }
   ) => Promise<void>;
   deleteHost: (hostId: string) => Promise<void>;
   suspendHost: (hostId: string, reason: string) => Promise<void>;
@@ -305,6 +319,7 @@ interface ChurchContextType {
   ) => Promise<string>;
   reviewLateReportEditRequest: (id: string, approve: boolean) => Promise<void>;
   unlockPreviousMonthReport: (id: string) => Promise<void>;
+  unlockAllLockedReportsForSoul: (soulId: string) => Promise<number>;
   reviewRex: (id: string, approve: boolean) => Promise<void>;
   deleteMonthlyFollowUp: (id: string) => Promise<void>;
   createFollowUpReminder: (data: {
@@ -312,6 +327,7 @@ interface ChurchContextType {
     description: string;
     soulId?: string;
     recurrence: ReminderRecurrence;
+    whatsappPhone?: string;
   }) => Promise<string>;
   completeFollowUpReminder: (id: string) => Promise<void>;
   deactivateFollowUpReminder: (id: string) => Promise<void>;
@@ -728,6 +744,8 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const hostId = 'host_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
     const nowIso = new Date().toISOString();
+    const parsedCreatedAt = input.createdAt ? parseDateObject(input.createdAt) : null;
+    const createdAtIso = parsedCreatedAt ? parsedCreatedAt.toISOString() : nowIso;
     const pwHash = await hashPassword(input.password.trim());
     const formattedPhone = formatPhone10Digits(input.phone);
     const phoneToSave =
@@ -761,7 +779,7 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       suspensionCount: 0,
       reinstatementCount: 0,
       suspensionHistory: [],
-      createdAt: nowIso,
+      createdAt: createdAtIso,
       updatedAt: nowIso,
     });
 
@@ -840,7 +858,9 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
 
     const nowIso = new Date().toISOString();
-    const { newPassword: _newPassword, ...restUpdates } = updates;
+    const { newPassword: _newPassword, createdAt: nextCreatedAtRaw, ...restUpdates } = updates;
+    const parsedCreatedAt = nextCreatedAtRaw ? parseDateObject(nextCreatedAtRaw) : null;
+    const nextCreatedAt = parsedCreatedAt ? parsedCreatedAt.toISOString() : target.createdAt;
     const nextCommune = updates.commune !== undefined ? updates.commune : target.commune;
     const nextQuartier = updates.quartier !== undefined ? updates.quartier : target.quartier;
     const nextLocation =
@@ -857,11 +877,21 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       mustSetPassword: false,
       teamId: nextTeamId || '',
       teamName: nextTeam ? nextTeam.name : updates.teamName !== undefined ? updates.teamName : '',
+      createdAt: nextCreatedAt,
       updatedAt: nowIso,
     });
 
+    const canLeadTeam = nextRole === "Chef d'équipe" || nextRole === 'Responsable';
     try {
       await setDoc(doc(db, 'hosts', hostId), merged);
+      if (canLeadTeam && nextTeam && !nextTeam.leaderId) {
+        await updateDoc(doc(db, 'teams', nextTeam.id), {
+          leaderId: hostId,
+          leaderName: `${merged.firstNames} ${merged.lastName}`,
+          leaderPhone: merged.phone,
+          updatedAt: nowIso,
+        });
+      }
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `hosts/${hostId}`);
     }
@@ -882,9 +912,12 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
     if (
       currentHost.role === "Chef d'équipe" &&
-      (target.teamId !== currentHost.teamId || target.role !== 'Accompagnateur')
+      (!isHostMatchingTeam(target, currentHost.teamId, currentHost.teamName) ||
+        (target.role !== 'Accompagnateur' && target.role !== 'Invité'))
     ) {
-      throw new Error("Un Chef d'équipe ne peut supprimer que les Accompagnateurs de sa propre équipe.");
+      throw new Error(
+        "Un Chef d'équipe ne peut supprimer que les Accompagnateurs ou Invités de sa propre équipe."
+      );
     }
 
     const ledTeam = teams.find((team) => team.leaderId === hostId);
@@ -1087,6 +1120,7 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const payload: NewSoul = stripUndefined({
       ...data,
       id: soulId,
+      secteur: data.secteur || data.quartier || '',
       normalizedPhone: normPhone,
       followUpState: 'en_attente_decision',
       discipolat: data.discipolat || {
@@ -1125,6 +1159,7 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const merged: NewSoul = stripUndefined({
       ...existing,
       ...updates,
+      secteur: updates.secteur !== undefined ? updates.secteur : existing.secteur || updates.quartier || existing.quartier || '',
       normalizedPhone: updates.phoneNumber
         ? normalizePhone(updates.phoneNumber)
         : existing.normalizedPhone,
@@ -1191,10 +1226,11 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       throw new Error("Droits insuffisants pour assigner une âme.");
     }
 
+    const existingSoul = souls.find((s) => s.id === soulId);
     const team = targetHost.teamId ? teams.find((t) => t.id === targetHost.teamId) : undefined;
     await updateSoulFields(soulId, {
-      assignedTeamId: team?.id || currentHost.teamId || '',
-      assignedTeamName: team?.name || currentHost.teamName || '',
+      assignedTeamId: team?.id || existingSoul?.assignedTeamId || currentHost.teamId || '',
+      assignedTeamName: team?.name || existingSoul?.assignedTeamName || currentHost.teamName || '',
       assignedAccompagnateurId: targetHost.id,
       assignedAccompagnateurName: `${targetHost.firstNames} ${targetHost.lastName}`,
     });
@@ -1225,6 +1261,11 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
     const soul = souls.find((s) => s.id === soulId);
     if (!soul) throw new Error('Âme introuvable.');
+    if (soul.discipolat?.quality === 'Intégré') {
+      throw new Error(
+        "Un suivi ne peut pas être fermé pour une âme de qualité « Intégré » : l'accompagnement spirituel est implicite et à vie."
+      );
+    }
     if (soul.accueilMode !== 'long') {
       throw new Error(
         "Impossible de fermer ce dossier : l'Accueil long de l'enregistrement doit d'abord être complété."
@@ -1252,12 +1293,15 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (!currentHost) {
       throw new Error('Connectez-vous pour modifier le parcours de discipolat.');
     }
+    if (soul.assignedAccompagnateurId && soul.assignedAccompagnateurId !== currentHost.id) {
+      throw new Error(
+        'Accès en lecture seule : seul l’accompagnateur assigné peut modifier ce parcours de discipolat.'
+      );
+    }
     if (
+      !soul.assignedAccompagnateurId &&
       currentHost.role !== 'Responsable' &&
-      !(
-        (currentHost.role === 'Accompagnateur' || currentHost.role === "Chef d'équipe") &&
-        soul.assignedAccompagnateurId === currentHost.id
-      )
+      !(currentHost.role === "Chef d'équipe" && currentHost.teamId && soul.assignedTeamId === currentHost.teamId)
     ) {
       throw new Error('Seul le Responsable ou l’accompagnateur assigné peut modifier ce parcours.');
     }
@@ -1346,6 +1390,17 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   // Monthly follow-ups
   const upsertMonthlyFollowUp: ChurchContextType['upsertMonthlyFollowUp'] = async (data) => {
+    const soul = souls.find((item) => item.id === data.soulId);
+    if (
+      soul?.assignedAccompagnateurId &&
+      currentHost &&
+      soul.assignedAccompagnateurId !== currentHost.id
+    ) {
+      throw new Error(
+        'Accès en lecture seule : seul l’accompagnateur assigné peut modifier ce tableau de bord.'
+      );
+    }
+
     const id = data.id || `fu_${data.soulId}_${data.year}_${data.month}`;
     const existing = followUps.find((f) => f.id === id);
     const nowIso = new Date().toISOString();
@@ -1364,7 +1419,7 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         !hasActiveReportEditAccess(existing, currentHost.id, now))
     ) {
       throw new Error(
-        'Le délai de modification est expiré. Demandez au Responsable une ouverture temporaire du rapport.'
+        'Le délai de modification est expiré. Veuillez demander verbalement à votre Chef d’équipe de déverrouiller ce rapport (7 jours).'
       );
     }
 
@@ -1522,20 +1577,20 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
 
     const entry = followUps.find((item) => item.id === id);
-    if (!entry || !entry.report?.trim()) {
+    if (!entry) {
       throw new Error('Aucun rapport enregistré à déverrouiller.');
     }
-    if (
-      entry.teamId !== currentHost.teamId ||
-      !isPreviousReportMonth(entry.year, entry.month)
-    ) {
-      throw new Error('Le Chef d’équipe peut déverrouiller uniquement le rapport du mois précédent de son équipe.');
+    const soul = souls.find((s) => s.id === entry.soulId);
+    const entryBelongsToTeam =
+      entry.teamId === currentHost.teamId || soul?.assignedTeamId === currentHost.teamId;
+    if (!entryBelongsToTeam || !isReportEditDeadlinePassed(entry.year, entry.month)) {
+      throw new Error('Le Chef d’équipe peut déverrouiller uniquement les rapports verrouillés de son équipe.');
     }
 
     const now = new Date();
     const expiresAt = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
     const reportEditUnlock: ReportEditUnlock = {
-      teamId: currentHost.teamId,
+      teamId: entry.teamId || currentHost.teamId,
       accompagnateurId: entry.accompagnateurId,
       grantedById: currentHost.id,
       grantedByName: `${currentHost.firstNames} ${currentHost.lastName}`,
@@ -1552,6 +1607,53 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `followUps/${id}`);
     }
+  };
+
+  const unlockAllLockedReportsForSoul: ChurchContextType['unlockAllLockedReportsForSoul'] = async (
+    soulId
+  ) => {
+    if (!currentHost || currentHost.role !== "Chef d'équipe" || !currentHost.teamId) {
+      throw new Error('Seul un Chef d’équipe actif peut déverrouiller les rapports.');
+    }
+    const soul = souls.find((s) => s.id === soulId);
+    if (!soul || soul.assignedTeamId !== currentHost.teamId) {
+      throw new Error('Cette âme n’appartient pas à votre équipe.');
+    }
+
+    const now = new Date();
+    const lockedEntries = followUps.filter(
+      (entry) =>
+        entry.soulId === soulId &&
+        isReportEditDeadlinePassed(entry.year, entry.month, now)
+    );
+    if (lockedEntries.length === 0) {
+      throw new Error('Aucun mois verrouillé à déverrouiller pour cette âme.');
+    }
+
+    const expiresAt = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+    const batch = writeBatch(db);
+    lockedEntries.forEach((entry) => {
+      const reportEditUnlock: ReportEditUnlock = {
+        teamId: entry.teamId || currentHost.teamId!,
+        accompagnateurId: entry.accompagnateurId,
+        grantedById: currentHost.id,
+        grantedByName: `${currentHost.firstNames} ${currentHost.lastName}`,
+        grantedAt: now.toISOString(),
+        accessExpiresAt: expiresAt.toISOString(),
+        accessExpiresAtMillis: expiresAt.getTime(),
+      };
+      batch.update(doc(db, 'followUps', entry.id), {
+        reportEditUnlock,
+        updatedAt: now.toISOString(),
+      });
+    });
+
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `followUps/${soulId}`);
+    }
+    return lockedEntries.length;
   };
 
   const reviewRex: ChurchContextType['reviewRex'] = async (id, approve) => {
@@ -1594,6 +1696,14 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const deleteMonthlyFollowUp = async (id: string) => {
+    const entry = followUps.find((item) => item.id === id);
+    const soul = entry ? souls.find((item) => item.id === entry.soulId) : undefined;
+    const ownerId = soul?.assignedAccompagnateurId || entry?.accompagnateurId;
+    if (ownerId && currentHost && ownerId !== currentHost.id) {
+      throw new Error(
+        'Accès en lecture seule : seul l’accompagnateur assigné peut supprimer cette ligne.'
+      );
+    }
     try {
       await deleteDoc(doc(db, 'followUps', id));
     } catch (err) {
@@ -1640,6 +1750,13 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       throw new Error('L’âme associée à cette alerte est introuvable.');
     }
 
+    const rawWhatsapp = data.whatsappPhone !== undefined ? data.whatsappPhone.trim() : (currentHost.phone || '').trim();
+    const formattedWhatsapp = rawWhatsapp ? formatPhone10Digits(rawWhatsapp) : '';
+    const digitsOnly = normalizePhone(formattedWhatsapp);
+    if (rawWhatsapp && digitsOnly.length < 8) {
+      throw new Error('Veuillez saisir un numéro WhatsApp valide pour recevoir l’alerte.');
+    }
+
     const reminderRef = doc(collection(db, 'followUpReminders'));
     const nowIso = new Date().toISOString();
     const reminder: FollowUpReminder = stripUndefined({
@@ -1653,6 +1770,7 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       recurrence: data.recurrence,
       recurrenceDayOfMonth:
         data.recurrence === 'monthly' ? dateParts[2] : undefined,
+      whatsappPhone: formattedWhatsapp || undefined,
       completed: false,
       createdAt: nowIso,
       updatedAt: nowIso,
@@ -2051,6 +2169,7 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         requestLateReportEdit,
         reviewLateReportEditRequest,
         unlockPreviousMonthReport,
+        unlockAllLockedReportsForSoul,
         reviewRex,
         deleteMonthlyFollowUp,
         createFollowUpReminder,
