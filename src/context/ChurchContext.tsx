@@ -1134,9 +1134,59 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       updatedAt: nowIso,
     });
 
+    const allowedKeys = new Set([
+      'id', 'accueilMode', 'welcomeContextType', 'welcomeMeetingDay', 'receptionDate',
+      'gender', 'birthDateShort', 'ageBracket', 'lastName', 'firstNames',
+      'phoneReachable', 'phoneOwnerType', 'thirdPartyRelation', 'phoneNumber', 'normalizedPhone',
+      'secondaryPhoneOwnerType', 'secondaryThirdPartyRelation', 'secondaryPhoneNumber',
+      'commune', 'quartier', 'secteur', 'addressLandmark', 'gps', 'stayDuration',
+      'canReceiveVisit', 'availability', 'visitDay', 'visitTime', 'visitRefusalReason',
+      'nextContactDate',
+      'arrivalContext', 'arrivalSubContext', 'arrivalReferrerName',
+      'isChristian', 'isAssemblyMember', 'isBaptized', 'isActiveInDepartment',
+      'consentToContact', 'consentToContactDateLong', 'consentToRecord',
+      'recordedById', 'recordedByName', 'recordedByPhone', 'observation',
+      'assignedTeamId', 'assignedTeamName', 'assignedAccompagnateurId', 'assignedAccompagnateurName',
+      'followUpState', 'closureReason', 'closureReasonOther', 'closedByName', 'closedAtDateLong',
+      'openedByName', 'openedAtDateLong', 'discipolat', 'createdAt', 'updatedAt',
+    ]);
+    const requiredKeys: (keyof NewSoul)[] = [
+      'accueilMode', 'welcomeContextType', 'receptionDate', 'lastName', 'firstNames',
+      'phoneNumber', 'normalizedPhone', 'commune', 'quartier',
+      'isChristian', 'consentToContact', 'consentToContactDateLong', 'consentToRecord',
+      'recordedByName', 'followUpState', 'createdAt', 'updatedAt',
+    ];
+    const extraKeys = Object.keys(payload).filter((k) => !allowedKeys.has(k));
+    if (extraKeys.length > 0) {
+      throw new Error(`Champ(s) non autorisé(s) détecté(s) : ${extraKeys.join(', ')}.`);
+    }
+    const missingKeys = requiredKeys.filter((k) => !(k in payload));
+    if (missingKeys.length > 0) {
+      throw new Error(`Champ(s) obligatoire(s) manquant(s) : ${missingKeys.join(', ')}.`);
+    }
+    const stringMax: Partial<Record<keyof NewSoul, number>> = {
+      welcomeMeetingDay: 30, receptionDate: 40, birthDateShort: 50, ageBracket: 60,
+      lastName: 100, firstNames: 150, phoneNumber: 30, normalizedPhone: 30,
+      secondaryPhoneNumber: 30, commune: 100, quartier: 100, secteur: 100,
+      addressLandmark: 300, gps: 120, stayDuration: 30, visitDay: 150, visitTime: 150,
+      visitRefusalReason: 300, nextContactDate: 40, arrivalContext: 50,
+      arrivalSubContext: 80, arrivalReferrerName: 150, consentToContactDateLong: 60,
+      recordedById: 128, recordedByName: 150, recordedByPhone: 30, observation: 1500,
+      createdAt: 50, updatedAt: 50,
+    };
+    for (const [key, max] of Object.entries(stringMax) as [keyof NewSoul, number][]) {
+      const val = payload[key];
+      if (val !== undefined && (typeof val !== 'string' || val.length > max)) {
+        throw new Error(
+          `Le champ « ${String(key)} » est invalide ou dépasse ${max} caractères.`
+        );
+      }
+    }
+
     try {
       await setDoc(doc(db, 'newSouls', soulId), payload);
     } catch (err) {
+      console.error('Payload rejeté (newSouls/' + soulId + '):', payload);
       handleFirestoreError(err, OperationType.CREATE, `newSouls/${soulId}`);
     }
     return soulId;
