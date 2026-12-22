@@ -59,7 +59,18 @@ export function handleFirestoreError(
     path,
   };
   console.error('Firestore Error: ', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
+  const rawMessage = errInfo.error || '';
+  const isPermissionError =
+    rawMessage.includes('Missing or insufficient permissions') ||
+    rawMessage.includes('permission-denied');
+  if (isPermissionError) {
+    throw new Error(
+      "Enregistrement refusé : vérifiez que tous les champs obligatoires sont correctement renseignés. Si le problème persiste, les règles de sécurité de la base de données doivent être mises à jour par l'administrateur."
+    );
+  }
+  throw new Error(
+    rawMessage || "Une erreur est survenue lors de l'enregistrement. Veuillez réessayer."
+  );
 }
 
 export async function testConnection() {
@@ -71,7 +82,7 @@ export async function testConnection() {
       error.message.includes('the client is offline')
     ) {
       console.error(
-        'Vérification Firebase: Le client est hors ligne ou la configuration est inaccessible.'
+        'Vérification de connexion : Le client est hors ligne ou la configuration est inaccessible.'
       );
     }
   }

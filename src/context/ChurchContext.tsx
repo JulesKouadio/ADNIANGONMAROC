@@ -112,7 +112,7 @@ function hostFromData(id: string, raw: Record<string, unknown>): HostUser {
     typeof raw.createdAt !== 'string' ||
     typeof raw.updatedAt !== 'string'
   ) {
-    throw new Error(`Le profil Firebase de l’hôte ${id} est invalide.`);
+    throw new Error(`Le profil de l’hôte ${id} est invalide.`);
   }
   return {
     id,
@@ -389,13 +389,13 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           setHostsLoaded(true);
         } catch (error) {
           setSyncError(
-            `Erreur de synchronisation Firebase (Hôtes) : ${error instanceof Error ? error.message : String(error)}`
+            `Erreur de synchronisation (Hôtes) : ${error instanceof Error ? error.message : String(error)}`
           );
           setHostsLoaded(true);
         }
       },
       (error) => {
-        setSyncError(`Erreur de synchronisation Firebase (Hôtes) : ${error.message}`);
+        setSyncError(`Erreur de synchronisation (Hôtes) : ${error.message}`);
         setHostsLoaded(true);
       }
     );
@@ -417,7 +417,7 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setTeamsLoaded(true);
       },
       (error) => {
-        setSyncError(`Erreur de synchronisation Firebase (Équipes) : ${error.message}`);
+        setSyncError(`Erreur de synchronisation (Équipes) : ${error.message}`);
         setTeamsLoaded(true);
       }
     );
@@ -443,7 +443,7 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setSoulsLoaded(true);
       },
       (error) => {
-        setSyncError(`Erreur de synchronisation Firebase (Âmes) : ${error.message}`);
+        setSyncError(`Erreur de synchronisation (Âmes) : ${error.message}`);
         setSoulsLoaded(true);
       }
     );
@@ -468,7 +468,7 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setFollowUpsLoaded(true);
       },
       (error) => {
-        setSyncError(`Erreur de synchronisation Firebase (Suivis mensuels) : ${error.message}`);
+        setSyncError(`Erreur de synchronisation (Suivis mensuels) : ${error.message}`);
         setFollowUpsLoaded(true);
       }
     );

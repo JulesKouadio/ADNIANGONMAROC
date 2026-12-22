@@ -360,7 +360,7 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
         report,
       });
       setRowMessageType('success');
-      setRowMessage('Ligne mensuelle enregistrée dans Firebase.');
+      setRowMessage('Ligne mensuelle enregistrée.');
     } catch (err) {
       setRowMessageType('error');
       setRowMessage(err instanceof Error ? err.message : 'Erreur de sauvegarde.');

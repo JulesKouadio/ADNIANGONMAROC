@@ -490,8 +490,21 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
       return;
     }
 
-    if (!lastName.trim() || !firstNames.trim()) {
-      setFormError('Veuillez renseigner le nom et les prénoms.');
+    if (!receptionDateIso.trim()) {
+      setFormError('Veuillez renseigner le champ « Date de réception ».');
+      return;
+    }
+
+    if (!lastName.trim() && !firstNames.trim()) {
+      setFormError('Veuillez renseigner les champs « Nom » et « Prénoms ».');
+      return;
+    }
+    if (!lastName.trim()) {
+      setFormError('Veuillez renseigner le champ « Nom ».');
+      return;
+    }
+    if (!firstNames.trim()) {
+      setFormError('Veuillez renseigner le champ « Prénoms ».');
       return;
     }
 
@@ -500,8 +513,26 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
     const finalQuartier =
       quartierSelect === OTHER_OPTION_LABEL ? toTitleCaseWords(customQuartier.trim()) : quartierSelect;
 
-    if (!finalCommune || !finalQuartier) {
-      setFormError('Veuillez renseigner la Commune et le Quartier / Secteur.');
+    if (!finalCommune && !finalQuartier) {
+      setFormError('Veuillez renseigner les champs « Commune » et « Quartier / Secteur ».');
+      return;
+    }
+    if (!finalCommune) {
+      setFormError('Veuillez renseigner le champ « Commune ».');
+      return;
+    }
+    if (!finalQuartier) {
+      setFormError('Veuillez renseigner le champ « Quartier / Secteur ».');
+      return;
+    }
+
+    if (addressLandmark.trim().length > 300) {
+      setFormError('Le champ « Repère / Adresse » ne doit pas dépasser 300 caractères.');
+      return;
+    }
+
+    if (accueilMode === 'long' && observation.trim().length > 1500) {
+      setFormError('Le champ « Observation » ne doit pas dépasser 1500 caractères.');
       return;
     }
 
@@ -511,7 +542,17 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
     }
 
     if (accueilMode === 'long' && !canReceiveVisit && !visitRefusalReason.trim()) {
-      setFormError("Veuillez indiquer le motif d'indisponibilité.");
+      setFormError("Veuillez renseigner le champ « Motif d'indisponibilité ».");
+      return;
+    }
+
+    if (accueilMode === 'long' && !canReceiveVisit && visitRefusalReason.trim().length > 300) {
+      setFormError("Le champ « Motif d'indisponibilité » ne doit pas dépasser 300 caractères.");
+      return;
+    }
+
+    if (accueilMode === 'long' && arrivalContext !== 'Librement' && arrivalReferrerName.trim().length > 150) {
+      setFormError('Le champ « Nom du référent » ne doit pas dépasser 150 caractères.');
       return;
     }
 
@@ -652,7 +693,7 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
       }
     } catch (err) {
       setFormError(
-        err instanceof Error ? err.message : "Erreur lors de l'enregistrement dans Firebase."
+        err instanceof Error ? err.message : "Erreur lors de l'enregistrement."
       );
     } finally {
       setIsSubmitting(false);
@@ -1826,7 +1867,7 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
             className="w-full sm:w-auto px-6 py-2.5 bg-indigo-900 hover:bg-indigo-800 text-white rounded-[5px] text-xs font-bold shadow-2xs transition disabled:opacity-50"
           >
             {isSubmitting
-              ? 'Enregistrement dans Firebase...'
+              ? 'Enregistrement...'
               : isEditing
               ? 'Mettre à jour la fiche'
               : `Valider (${accueilMode === 'express' ? 'Accueil Express' : 'Accueil Long'})`}
@@ -1843,7 +1884,7 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
               <CheckCircle2 className="w-5 h-5" />
             </div>
             <h3 className="text-base font-bold text-slate-900 text-center">
-              {isEditing ? 'Fiche Mise à Jour dans Firebase' : 'Âme Enregistrée dans Firebase'}
+              {isEditing ? 'Fiche mise à jour' : 'Âme enregistrée'}
             </h3>
             <p className="text-xs text-slate-600 text-center mt-1 mb-5">
               <strong>
