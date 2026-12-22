@@ -351,24 +351,116 @@ export const DashboardStats: React.FC = () => {
 
       {/* Second row: Contexte d'accueil, Qualités Discipolat, Validation & PLEF */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        {/* Contextes d'accueil */}
-        <div className="bg-white p-5 rounded-[5px] border border-slate-300 space-y-3">
-          <h2 className="text-sm font-bold uppercase tracking-wider text-indigo-950 border-b border-slate-200 pb-2">
-            Par Contexte d'Accueil
-          </h2>
-          <div className="space-y-2 text-xs">
-            {WELCOME_CONTEXT_OPTIONS.map((ctx) => {
-              const count = statsSouls.filter((s) => s.welcomeContextType === ctx).length;
-              return (
-                <div key={ctx} className="flex items-center justify-between">
-                  <span className="text-slate-700 font-medium">{ctx}</span>
-                  <span className="font-mono font-bold tabular-nums text-slate-900">
-                    {count} ({pct(count)}%)
+        {/* Contextes d'accueil & d'arrivée */}
+        <div className="bg-white p-5 rounded-[5px] border border-slate-300 space-y-4">
+          <div className="space-y-3">
+            <h2 className="text-sm font-bold uppercase tracking-wider text-indigo-950 border-b border-slate-200 pb-2">
+              Par Contexte d'Accueil
+            </h2>
+            <div className="space-y-2 text-xs">
+              {WELCOME_CONTEXT_OPTIONS.map((ctx) => {
+                const count = statsSouls.filter((s) => s.welcomeContextType === ctx).length;
+                return (
+                  <div key={ctx} className="flex items-center justify-between">
+                    <span className="text-slate-700 font-medium">{ctx}</span>
+                    <span className="font-mono font-bold tabular-nums text-slate-900">
+                      {count} ({pct(count)}%)
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {(() => {
+            const arrivalCategories: {
+              key: 'Librement' | 'Membre' | 'Invitation';
+              label: string;
+              barClass: string;
+              subOptions?: string[];
+            }[] = [
+              { key: 'Librement', label: 'Librement', barClass: 'bg-emerald-600' },
+              {
+                key: 'Membre',
+                label: 'Par un membre',
+                barClass: 'bg-indigo-700',
+                subOptions: ['Recommandation', 'Sans recommandation'],
+              },
+              {
+                key: 'Invitation',
+                label: 'Sur invitation',
+                barClass: 'bg-amber-600',
+                subOptions: ['Annonce', 'Membre'],
+              },
+            ];
+            const specifiedTotal = statsSouls.filter(
+              (s) =>
+                s.arrivalContext === 'Librement' ||
+                s.arrivalContext === 'Membre' ||
+                s.arrivalContext === 'Invitation'
+            ).length;
+            const unspecifiedCount = total - specifiedTotal;
+            const arrivalPct = (n: number) =>
+              specifiedTotal > 0 ? Math.round((n / specifiedTotal) * 100) : 0;
+
+            return (
+              <div className="space-y-2.5 pt-3 border-t border-slate-200">
+                <div className="flex items-baseline justify-between gap-2">
+                  <h2 className="text-sm font-bold uppercase tracking-wider text-indigo-950">
+                    Par Contexte d'Arrivée
+                  </h2>
+                  <span className="text-[10px] font-semibold text-slate-500">
+                    {specifiedTotal} renseigné(s)
                   </span>
                 </div>
-              );
-            })}
-          </div>
+                <div className="space-y-2.5 text-xs">
+                  {arrivalCategories.map((cat) => {
+                    const matching = statsSouls.filter((s) => s.arrivalContext === cat.key);
+                    const count = matching.length;
+                    const share = arrivalPct(count);
+                    return (
+                      <div key={cat.key} className="space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-slate-700 font-medium">{cat.label}</span>
+                          <span className="font-mono font-bold tabular-nums text-slate-900">
+                            {count} ({share}%)
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
+                          <div
+                            className={`h-full ${cat.barClass} rounded-full`}
+                            style={{ width: `${share}%` }}
+                          />
+                        </div>
+                        {cat.subOptions && count > 0 && (
+                          <div className="pl-2 flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-slate-500">
+                            {cat.subOptions.map((sub) => {
+                              const subCount = matching.filter(
+                                (s) => (s.arrivalSubContext || '') === sub
+                              ).length;
+                              return (
+                                <span key={sub}>
+                                  {sub} : <strong className="font-mono text-slate-700">{subCount}</strong>
+                                </span>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                  {unspecifiedCount > 0 && (
+                    <div className="flex items-center justify-between pt-1.5 border-t border-slate-100 text-[11px] text-slate-500">
+                      <span>Non précisé (Express / ancien)</span>
+                      <span className="font-mono font-semibold tabular-nums">
+                        {unspecifiedCount} ({pct(unspecifiedCount)}%)
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
         </div>
 
         {/* Discipolat Qualités */}
