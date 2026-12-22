@@ -88,8 +88,8 @@ export const frequencyToMonthlyScore = (freq: ContactFrequency): number => {
 
 export const PLEF_SCORE_LABELS: { value: number; label: string; description: string }[] = [
   { value: 0, label: '0 — Non entamé', description: 'Pratique non encore engagée' },
-  { value: 1, label: '1 — Éveil', description: 'Premiers pas occasionnels' },
-  { value: 2, label: '2 — Irrégulier', description: 'Engagement ponctuel à encourager' },
+  { value: 1, label: '1 — Occasionnel', description: 'Pratique rare, premiers pas de temps en temps' },
+  { value: 2, label: '2 — Irrégulier', description: 'Pratique présente mais encore sans constance' },
   { value: 3, label: '3 — Régulier', description: 'Rythme constant et encourageant' },
   { value: 4, label: '4 — Assidu', description: 'Discipline spirituelle affirmée' },
   { value: 5, label: '5 — Autonome', description: 'Maturité et exemple pour les autres' },
