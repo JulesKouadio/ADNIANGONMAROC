@@ -5,10 +5,11 @@ import {
   ASSEMBLEE_DEPARTMENTS,
   DISCIPLESHIP_QUALITIES,
   frequencyToMonthlyScore,
+  getAgeBracketLabel,
   MONTHS_FR,
   WELCOME_CONTEXT_OPTIONS,
 } from '../data/churchConstants';
-import { isMonthlyReportLate } from '../utils/date';
+import { computeAgeFromDate, isMonthlyReportLate } from '../utils/date';
 import { canViewIndividualHostStats } from '../utils/statisticsAccess';
 
 export const DashboardStats: React.FC = () => {
@@ -349,28 +350,30 @@ export const DashboardStats: React.FC = () => {
         </div>
       </section>
 
-      {/* Second row: Contexte d'accueil, Qualités Discipolat, Validation & PLEF */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        {/* Contextes d'accueil & d'arrivée */}
-        <div className="bg-white p-5 rounded-[5px] border border-slate-300 space-y-4">
-          <div className="space-y-3">
-            <h2 className="text-sm font-bold uppercase tracking-wider text-indigo-950 border-b border-slate-200 pb-2">
-              Par Contexte d'Accueil
-            </h2>
-            <div className="space-y-2 text-xs">
-              {WELCOME_CONTEXT_OPTIONS.map((ctx) => {
-                const count = statsSouls.filter((s) => s.welcomeContextType === ctx).length;
-                return (
-                  <div key={ctx} className="flex items-center justify-between">
-                    <span className="text-slate-700 font-medium">{ctx}</span>
-                    <span className="font-mono font-bold tabular-nums text-slate-900">
-                      {count} ({pct(count)}%)
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
+      {/* Second row: Contexte d'accueil, Contexte d'arrivée, Qualités Discipolat, Validation & PLEF */}
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+        {/* Contexte d'accueil */}
+        <div className="bg-white p-5 rounded-[5px] border border-slate-300 space-y-3">
+          <h2 className="text-sm font-bold uppercase tracking-wider text-indigo-950 border-b border-slate-200 pb-2">
+            Par Contexte d'Accueil
+          </h2>
+          <div className="space-y-2 text-xs">
+            {WELCOME_CONTEXT_OPTIONS.map((ctx) => {
+              const count = statsSouls.filter((s) => s.welcomeContextType === ctx).length;
+              return (
+                <div key={ctx} className="flex items-center justify-between">
+                  <span className="text-slate-700 font-medium">{ctx}</span>
+                  <span className="font-mono font-bold tabular-nums text-slate-900">
+                    {count} ({pct(count)}%)
+                  </span>
+                </div>
+              );
+            })}
           </div>
+        </div>
+
+        {/* Contexte d'arrivée (carte dédiée) */}
+        <div className="bg-white p-5 rounded-[5px] border border-slate-300 space-y-3">
 
           {(() => {
             const arrivalCategories: {
@@ -404,13 +407,13 @@ export const DashboardStats: React.FC = () => {
               specifiedTotal > 0 ? Math.round((n / specifiedTotal) * 100) : 0;
 
             return (
-              <div className="space-y-2.5 pt-3 border-t border-slate-200">
-                <div className="flex items-baseline justify-between gap-2">
+              <div className="space-y-3">
+                <div className="flex items-baseline justify-between gap-2 border-b border-slate-200 pb-2">
                   <h2 className="text-sm font-bold uppercase tracking-wider text-indigo-950">
                     Par Contexte d'Arrivée
                   </h2>
-                  <span className="text-[10px] font-semibold text-slate-500">
-                    {specifiedTotal} renseigné(s)
+                  <span className="text-[10px] font-semibold text-slate-500 shrink-0">
+                    {specifiedTotal} / {total}
                   </span>
                 </div>
                 <div className="space-y-2.5 text-xs">
@@ -641,23 +644,45 @@ export const DashboardStats: React.FC = () => {
           <h2 className="text-sm font-bold uppercase tracking-wider text-indigo-950 border-b border-slate-200 pb-2">
             Répartition par Tranche d'âge
           </h2>
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
-            {AGE_BRACKETS.map((b) => {
-              const label = `${b.name}, ${b.rangeLabel}`;
-              const count = statsSouls.filter((s) => s.ageBracket === label).length;
-              return (
-                <div
-                  key={b.name}
-                  className="p-2 bg-slate-50 border border-slate-200 rounded-[5px] flex items-center justify-between gap-1"
-                >
-                  <span className="text-slate-700 truncate" title={label}>
-                    {b.name}
-                  </span>
-                  <strong className="font-mono tabular-nums text-indigo-950">{count}</strong>
+          {(() => {
+            const resolveBracket = (s: (typeof statsSouls)[number]) => {
+              if (s.birthDateShort) {
+                const age = computeAgeFromDate(s.birthDateShort);
+                const computed = getAgeBracketLabel(age);
+                if (computed) return computed;
+              }
+              return s.ageBracket || '';
+            };
+            const validLabels = new Set(AGE_BRACKETS.map((b) => `${b.name}, ${b.rangeLabel}`));
+            const unresolvedCount = statsSouls.filter(
+              (s) => !validLabels.has(resolveBracket(s))
+            ).length;
+            return (
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
+                {AGE_BRACKETS.map((b) => {
+                  const label = `${b.name}, ${b.rangeLabel}`;
+                  const count = statsSouls.filter((s) => resolveBracket(s) === label).length;
+                  return (
+                    <div
+                      key={b.name}
+                      className="p-2 bg-slate-50 border border-slate-200 rounded-[5px] flex items-center justify-between gap-1"
+                    >
+                      <span className="text-slate-700 truncate" title={label}>
+                        {b.name}
+                      </span>
+                      <strong className="font-mono tabular-nums text-indigo-950">{count}</strong>
+                    </div>
+                  );
+                })}
+                <div className="p-2 bg-amber-50 border border-amber-200 rounded-[5px] flex items-center justify-between gap-1 col-span-2 sm:col-span-3">
+                  <span className="text-amber-900 font-medium">Non renseigné</span>
+                  <strong className="font-mono tabular-nums text-amber-950">
+                    {unresolvedCount}
+                  </strong>
                 </div>
-              );
-            })}
-          </div>
+              </div>
+            );
+          })()}
         </div>
       </div>
     </div>
