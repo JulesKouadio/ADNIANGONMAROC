@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ChurchProvider, useChurch } from './context/ChurchContext';
+import { ConfirmProvider } from './context/ConfirmContext';
 import { LoginScreen } from './components/LoginScreen';
 import { AppTab, Navbar } from './components/Navbar';
 import { SoulRegistrationForm } from './components/SoulRegistrationForm';
@@ -176,9 +177,11 @@ function AppContent() {
 export default function App() {
   return (
     <AppErrorBoundary>
-      <ChurchProvider>
-        <AppContent />
-      </ChurchProvider>
+      <ConfirmProvider>
+        <ChurchProvider>
+          <AppContent />
+        </ChurchProvider>
+      </ConfirmProvider>
     </AppErrorBoundary>
   );
 }

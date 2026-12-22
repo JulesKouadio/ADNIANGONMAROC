@@ -18,6 +18,7 @@ import {
   Check,
 } from 'lucide-react';
 import { useChurch } from '../context/ChurchContext';
+import { useConfirm } from '../context/ConfirmContext';
 import {
   AccountRole,
   AccompanimentTeam,
@@ -54,6 +55,7 @@ export const TeamsAndHostsManager: React.FC = () => {
     reinstateTeam,
     assignHostToTeam,
   } = useChurch();
+  const confirm = useConfirm();
 
   const isResponsable = currentHost?.role === 'Responsable';
   const isChefEquipe = currentHost?.role === "Chef d'équipe";
@@ -291,6 +293,17 @@ export const TeamsAndHostsManager: React.FC = () => {
       return;
     }
 
+    const hostFullName = `${toTitleCaseWords(hFirstNames.trim())} ${hLastName.trim().toUpperCase()}`;
+    const confirmed = await confirm({
+      title: editingHost ? 'Confirmer la modification' : 'Confirmer la création',
+      message: editingHost
+        ? `Voulez-vous enregistrer les modifications du compte de ${hostFullName} ?`
+        : `Voulez-vous enregistrer le nouveau compte hôte de ${hostFullName} ?`,
+      confirmLabel: 'Enregistrer',
+      cancelLabel: 'Annuler',
+    });
+    if (!confirmed) return;
+
     try {
       const cleanPw = hPassword.trim();
       if (editingHost) {
@@ -436,6 +449,15 @@ export const TeamsAndHostsManager: React.FC = () => {
     setErrorMsg(null);
     setTeamModalError(null);
     setSuccessMsg(null);
+    const confirmed = await confirm({
+      title: editingTeam ? 'Confirmer la modification' : 'Confirmer la création',
+      message: editingTeam
+        ? `Voulez-vous enregistrer les modifications de l’équipe « ${teamName} » ?`
+        : `Voulez-vous créer et enregistrer l’équipe « ${teamName} » ?`,
+      confirmLabel: 'Enregistrer',
+      cancelLabel: 'Annuler',
+    });
+    if (!confirmed) return;
     try {
       if (editingTeam) {
         await updateTeam(editingTeam.id, { name: teamName, leaderId: teamLeaderId });
@@ -1033,6 +1055,14 @@ export const TeamsAndHostsManager: React.FC = () => {
                         disabled={!memberToAddId}
                         onClick={async () => {
                           if (!memberToAddId) return;
+                          const candidate = availableToAdd.find((h) => h.id === memberToAddId);
+                          const confirmed = await confirm({
+                            title: 'Confirmer l’ajout',
+                            message: `Ajouter ${candidate ? `${candidate.firstNames} ${candidate.lastName}` : 'cet hôte'} à l’équipe « ${detailTeam.name} » ?`,
+                            confirmLabel: 'Ajouter',
+                            cancelLabel: 'Annuler',
+                          });
+                          if (!confirmed) return;
                           setTeamModalError(null);
                           setErrorMsg(null);
                           try {
@@ -1131,6 +1161,14 @@ export const TeamsAndHostsManager: React.FC = () => {
                                     <button
                                       type="button"
                                       onClick={async () => {
+                                        const confirmed = await confirm({
+                                          title: 'Confirmer le retrait',
+                                          message: `Retirer ${m.firstNames} ${m.lastName} de l’équipe « ${detailTeam.name} » ?`,
+                                          confirmLabel: 'Retirer',
+                                          cancelLabel: 'Annuler',
+                                          variant: 'danger',
+                                        });
+                                        if (!confirmed) return;
                                         setTeamModalError(null);
                                         try {
                                           await assignHostToTeam(m.id, '');

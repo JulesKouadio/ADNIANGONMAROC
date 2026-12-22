@@ -15,6 +15,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useChurch } from '../context/ChurchContext';
+import { useConfirm } from '../context/ConfirmContext';
 import {
   AccueilMode,
   ArrivalContextType,
@@ -82,6 +83,7 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
     addNewSoul,
     updateSoul,
   } = useChurch();
+  const confirm = useConfirm();
 
   const isEditing = Boolean(editingSoul);
   const hostHasTeam = Boolean(
@@ -674,6 +676,16 @@ export const SoulRegistrationForm: React.FC<SoulRegistrationFormProps> = ({
         (currentHost ? `${currentHost.firstNames} ${currentHost.lastName}` : 'Hôte'),
       recordedByPhone: editingSoul?.recordedByPhone || currentHost?.phone || '',
     };
+
+    const confirmed = await confirm({
+      title: isEditing ? 'Confirmer la modification' : 'Confirmer l’enregistrement',
+      message: isEditing
+        ? `Voulez-vous enregistrer les modifications apportées à la fiche de ${payloadBase.firstNames} ${payloadBase.lastName} ?`
+        : `Voulez-vous enregistrer la fiche de ${payloadBase.firstNames} ${payloadBase.lastName} (${accueilMode === 'express' ? 'Accueil Express' : 'Accueil Long'}) ?`,
+      confirmLabel: 'Enregistrer',
+      cancelLabel: 'Annuler',
+    });
+    if (!confirmed) return;
 
     setIsSubmitting(true);
     try {

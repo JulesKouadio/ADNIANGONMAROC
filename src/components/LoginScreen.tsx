@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
 import { Lock, User, Eye, EyeOff, ArrowRight, KeyRound, X, Phone, CheckCircle2 } from 'lucide-react';
 import { useChurch } from '../context/ChurchContext';
+import { useConfirm } from '../context/ConfirmContext';
 import { formatPhone10Digits } from '../utils/crypto';
 
 export const LoginScreen: React.FC = () => {
   const { loading, login, recoverPassword } = useChurch();
+  const confirm = useConfirm();
 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -60,6 +62,14 @@ export const LoginScreen: React.FC = () => {
       setRecError('Les deux mots de passe ne correspondent pas.');
       return;
     }
+
+    const confirmed = await confirm({
+      title: 'Confirmer la réinitialisation',
+      message: 'Voulez-vous enregistrer ce nouveau mot de passe pour votre compte ?',
+      confirmLabel: 'Enregistrer',
+      cancelLabel: 'Annuler',
+    });
+    if (!confirmed) return;
 
     setRecSubmitting(true);
     try {

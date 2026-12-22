@@ -17,6 +17,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useChurch } from '../context/ChurchContext';
+import { useConfirm } from '../context/ConfirmContext';
 import { computeAutomatedAlerts, isCustomAlertVisibleForHost } from '../utils/alerts';
 import { formatDateFr } from '../utils/date';
 
@@ -50,6 +51,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     toggleCustomAlertDone,
     deleteCustomAlert,
   } = useChurch();
+  const confirm = useConfirm();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
@@ -146,6 +148,13 @@ export const Navbar: React.FC<NavbarProps> = ({
       setPwError('La confirmation du nouveau mot de passe ne correspond pas.');
       return;
     }
+    const confirmed = await confirm({
+      title: 'Confirmer la modification',
+      message: 'Voulez-vous enregistrer votre nouveau mot de passe ?',
+      confirmLabel: 'Enregistrer',
+      cancelLabel: 'Annuler',
+    });
+    if (!confirmed) return;
     setPwSaving(true);
     try {
       await changeOwnPassword(curPw, newPw);
@@ -538,7 +547,19 @@ export const Navbar: React.FC<NavbarProps> = ({
                         <div className="flex items-center space-x-1.5 shrink-0">
                           <button
                             type="button"
-                            onClick={() => toggleCustomAlertDone(ca.id)}
+                            onClick={async () => {
+                              const confirmed = await confirm({
+                                title: ca.isDone ? 'Confirmer la réouverture' : 'Confirmer la mise à jour',
+                                message: ca.isDone
+                                  ? `Rouvrir l’alerte « ${ca.title} — ${ca.soulName} » ?`
+                                  : `Marquer l’alerte « ${ca.title} — ${ca.soulName} » comme faite ?`,
+                                confirmLabel: 'Confirmer',
+                                cancelLabel: 'Annuler',
+                                variant: ca.isDone ? 'primary' : 'success',
+                              });
+                              if (!confirmed) return;
+                              await toggleCustomAlertDone(ca.id);
+                            }}
                             className={`px-2 py-1 rounded-[5px] font-bold ${
                               ca.isDone
                                 ? 'bg-slate-200 text-slate-700'
@@ -561,7 +582,17 @@ export const Navbar: React.FC<NavbarProps> = ({
                           )}
                           <button
                             type="button"
-                            onClick={() => deleteCustomAlert(ca.id)}
+                            onClick={async () => {
+                              const confirmed = await confirm({
+                                title: 'Confirmer la suppression',
+                                message: `Supprimer définitivement l’alerte « ${ca.title} — ${ca.soulName} » ?`,
+                                confirmLabel: 'Supprimer',
+                                cancelLabel: 'Annuler',
+                                variant: 'danger',
+                              });
+                              if (!confirmed) return;
+                              await deleteCustomAlert(ca.id);
+                            }}
                             className="p-1 text-slate-400 hover:text-rose-700"
                             title="Supprimer"
                           >

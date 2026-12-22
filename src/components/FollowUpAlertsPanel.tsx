@@ -1,6 +1,7 @@
 import React, { FormEvent, useEffect, useMemo, useState } from 'react';
 import { Bell, Calendar, CheckCircle2, Clock, Plus, Send } from 'lucide-react';
 import { useChurch } from '../context/ChurchContext';
+import { useConfirm } from '../context/ConfirmContext';
 import { FollowUpReminder, NewSoul, ReminderRecurrence } from '../types';
 import { formatPhone10Digits, normalizePhone } from '../utils/crypto';
 import { formatShortDateFr } from '../utils/date';
@@ -41,6 +42,7 @@ export const FollowUpAlertsPanel: React.FC<FollowUpAlertsPanelProps> = ({
     completeFollowUpReminder,
     deactivateFollowUpReminder,
   } = useChurch();
+  const confirm = useConfirm();
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [date, setDate] = useState('');
   const [description, setDescription] = useState('');
@@ -84,6 +86,13 @@ export const FollowUpAlertsPanel: React.FC<FollowUpAlertsPanelProps> = ({
     event.preventDefault();
     setError(null);
     setSuccess(null);
+    const confirmed = await confirm({
+      title: 'Confirmer l’enregistrement',
+      message: `Enregistrer cette alerte de relance prévue le ${date ? formatShortDateFr(date) : '—'} ?`,
+      confirmLabel: 'Enregistrer',
+      cancelLabel: 'Annuler',
+    });
+    if (!confirmed) return;
     setSaving(true);
     try {
       await createFollowUpReminder({
@@ -108,6 +117,17 @@ export const FollowUpAlertsPanel: React.FC<FollowUpAlertsPanelProps> = ({
   const handleCompleteReminder = async (reminder: FollowUpReminder) => {
     setError(null);
     setSuccess(null);
+    const confirmed = await confirm({
+      title: 'Confirmer la validation',
+      message:
+        reminder.recurrence && reminder.recurrence !== 'none'
+          ? 'Marquer cette occurrence comme terminée et programmer la suivante ?'
+          : 'Marquer cette alerte de relance comme terminée ?',
+      confirmLabel: 'Confirmer',
+      cancelLabel: 'Annuler',
+      variant: 'success',
+    });
+    if (!confirmed) return;
     setCompletingId(reminder.id);
     try {
       await completeFollowUpReminder(reminder.id);
@@ -126,6 +146,14 @@ export const FollowUpAlertsPanel: React.FC<FollowUpAlertsPanelProps> = ({
   const handleDeactivateReminder = async (reminder: FollowUpReminder) => {
     setError(null);
     setSuccess(null);
+    const confirmed = await confirm({
+      title: 'Confirmer la désactivation',
+      message: 'Désactiver définitivement cette alerte récurrente ?',
+      confirmLabel: 'Désactiver',
+      cancelLabel: 'Annuler',
+      variant: 'danger',
+    });
+    if (!confirmed) return;
     setDeactivatingId(reminder.id);
     try {
       await deactivateFollowUpReminder(reminder.id);

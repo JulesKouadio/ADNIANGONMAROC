@@ -7,6 +7,7 @@ import {
   Calendar,
 } from 'lucide-react';
 import { useChurch } from '../context/ChurchContext';
+import { useConfirm } from '../context/ConfirmContext';
 import {
   BaptismValidity,
   ContactFrequency,
@@ -61,6 +62,7 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
     deleteMonthlyFollowUp,
     updateSoulDiscipleship,
   } = useChurch();
+  const confirm = useConfirm();
 
   const [subTab, setSubTab] = useState<'dashboard' | 'synthesis'>('dashboard');
 
@@ -398,6 +400,15 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
       return;
     }
 
+    const monthName = MONTHS_FR.find((month) => month.value === entryMonth)?.label || '';
+    const confirmed = await confirm({
+      title: 'Confirmer l’enregistrement mensuel',
+      message: `Voulez-vous enregistrer les données de suivi de ${selectedSoul.firstNames} ${selectedSoul.lastName} pour ${monthName} ${entryYear} ?`,
+      confirmLabel: 'Enregistrer',
+      cancelLabel: 'Annuler',
+    });
+    if (!confirmed) return;
+
     await executeSaveMonthlyEntry();
   };
 
@@ -474,6 +485,14 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
       setDiscMessageType('error');
       return;
     }
+
+    const confirmed = await confirm({
+      title: 'Confirmer l’enregistrement Discipolat',
+      message: `Voulez-vous enregistrer les modifications du parcours de Discipolat de ${selectedSoul.firstNames} ${selectedSoul.lastName} ?`,
+      confirmLabel: 'Enregistrer',
+      cancelLabel: 'Annuler',
+    });
+    if (!confirmed) return;
 
     setSavingDisc(true);
     const qualityHistory = [...(savedDiscipleship.qualityHistory || [])];
@@ -1017,7 +1036,28 @@ export const FollowUpWorkspace: React.FC<FollowUpWorkspaceProps> = ({ initialSou
                                 {!isReadOnlySupervisorView ? (
                                   <button
                                     type="button"
-                                    onClick={() => deleteMonthlyFollowUp(row.id)}
+                                    onClick={async () => {
+                                      const monthLabel =
+                                        MONTHS_FR.find((m) => m.value === row.month)?.label || String(row.month);
+                                      const confirmed = await confirm({
+                                        title: 'Confirmer la suppression',
+                                        message: `Supprimer définitivement la ligne de suivi de ${monthLabel} ${row.year} ?`,
+                                        confirmLabel: 'Supprimer',
+                                        cancelLabel: 'Annuler',
+                                        variant: 'danger',
+                                      });
+                                      if (!confirmed) return;
+                                      try {
+                                        await deleteMonthlyFollowUp(row.id);
+                                      } catch (err) {
+                                        setRowMessageType('error');
+                                        setRowMessage(
+                                          err instanceof Error
+                                            ? err.message
+                                            : 'Erreur lors de la suppression.'
+                                        );
+                                      }
+                                    }}
                                     title="Supprimer cette ligne"
                                     className="p-1 text-slate-400 hover:text-rose-700"
                                   >

@@ -15,6 +15,7 @@ import {
   Unlock,
 } from 'lucide-react';
 import { useChurch } from '../context/ChurchContext';
+import { useConfirm } from '../context/ConfirmContext';
 import { NewSoul } from '../types';
 import { SoulDetailModal } from './SoulDetailModal';
 import { CLOSURE_REASONS } from '../data/churchConstants';
@@ -44,6 +45,7 @@ export const SoulsList: React.FC<SoulsListProps> = ({
     deleteSoul,
     exportSoulsToCsv,
   } = useChurch();
+  const confirm = useConfirm();
 
   const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
 
@@ -107,6 +109,17 @@ export const SoulsList: React.FC<SoulsListProps> = ({
 
   const handleAssignTeam = async (soulId: string, teamId: string) => {
     setActionError(null);
+    const soul = souls.find((s) => s.id === soulId);
+    const team = teams.find((t) => t.id === teamId);
+    const confirmed = await confirm({
+      title: 'Confirmer l’affectation',
+      message: team
+        ? `Affecter ${soul ? `${soul.firstNames} ${soul.lastName}` : 'cette âme'} à l’équipe « ${team.name} » ?`
+        : `Retirer l’équipe affectée à ${soul ? `${soul.firstNames} ${soul.lastName}` : 'cette âme'} ?`,
+      confirmLabel: 'Confirmer',
+      cancelLabel: 'Annuler',
+    });
+    if (!confirmed) return;
     try {
       await assignSoulToTeam(soulId, teamId);
     } catch (err) {
@@ -117,6 +130,15 @@ export const SoulsList: React.FC<SoulsListProps> = ({
   const handleAssignAccompagnateur = async (soulId: string, hostId: string) => {
     setActionError(null);
     if (!hostId) return;
+    const soul = souls.find((s) => s.id === soulId);
+    const host = hosts.find((h) => h.id === hostId);
+    const confirmed = await confirm({
+      title: 'Confirmer l’attribution',
+      message: `Confier le suivi de ${soul ? `${soul.firstNames} ${soul.lastName}` : 'cette âme'} à ${host ? `${host.firstNames} ${host.lastName}` : 'cet accompagnateur'} ?`,
+      confirmLabel: 'Confirmer',
+      cancelLabel: 'Annuler',
+    });
+    if (!confirmed) return;
     try {
       await assignSoulToAccompagnateur(soulId, hostId);
     } catch (err) {
@@ -126,6 +148,13 @@ export const SoulsList: React.FC<SoulsListProps> = ({
 
   const handleOpenFollowUp = async (soul: NewSoul) => {
     setActionError(null);
+    const confirmed = await confirm({
+      title: 'Confirmer l’ouverture du suivi',
+      message: `Ouvrir le suivi de ${soul.firstNames} ${soul.lastName} ?`,
+      confirmLabel: 'Ouvrir le suivi',
+      cancelLabel: 'Annuler',
+    });
+    if (!confirmed) return;
     try {
       await openSoulFollowUp(soul.id);
     } catch (err) {

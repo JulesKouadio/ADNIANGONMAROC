@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Download, Printer } from 'lucide-react';
 import { useChurch } from '../context/ChurchContext';
+import { useConfirm } from '../context/ConfirmContext';
 import {
   frequencyToMonthlyScore,
   MONTHS_FR,
@@ -10,6 +11,7 @@ import { formatDateFr, formatShortDateFr, isMonthlyReportLate } from '../utils/d
 
 export const ReportsView: React.FC = () => {
   const { currentHost, followUps, teams, reviewLateReportEditRequest } = useChurch();
+  const confirm = useConfirm();
 
   const isResponsable = currentHost?.role === 'Responsable';
   const isChefEquipe = currentHost?.role === "Chef d'équipe";
@@ -143,6 +145,16 @@ export const ReportsView: React.FC = () => {
   );
 
   const handleReviewEditRequest = async (id: string, approve: boolean) => {
+    const confirmed = await confirm({
+      title: approve ? 'Confirmer la validation' : 'Confirmer le refus',
+      message: approve
+        ? 'Accepter cette demande de modification de rapport ?'
+        : 'Refuser cette demande de modification de rapport ?',
+      confirmLabel: approve ? 'Accepter' : 'Refuser',
+      cancelLabel: 'Annuler',
+      variant: approve ? 'success' : 'danger',
+    });
+    if (!confirmed) return;
     setReviewError(null);
     setReviewingRequestId(id);
     try {

@@ -1,11 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import { Check, Download, Search, X } from 'lucide-react';
 import { useChurch } from '../context/ChurchContext';
+import { useConfirm } from '../context/ConfirmContext';
 import { formatDateFr } from '../utils/date';
 import { canReviewRex } from '../utils/rexApproval';
 
 export const RexView: React.FC = () => {
   const { currentHost, followUps, hosts, teams, reviewRex } = useChurch();
+  const confirm = useConfirm();
   const [searchTerm, setSearchTerm] = useState('');
   const [reviewingRexId, setReviewingRexId] = useState<string | null>(null);
   const [reviewMessage, setReviewMessage] = useState<string | null>(null);
@@ -33,6 +35,16 @@ export const RexView: React.FC = () => {
   );
 
   const handleReview = async (id: string, approve: boolean) => {
+    const confirmed = await confirm({
+      title: approve ? 'Confirmer la validation' : 'Confirmer le refus',
+      message: approve
+        ? 'Valider et publier ce REX ?'
+        : 'Refuser ce REX ?',
+      confirmLabel: approve ? 'Valider' : 'Refuser',
+      cancelLabel: 'Annuler',
+      variant: approve ? 'success' : 'danger',
+    });
+    if (!confirmed) return;
     setReviewingRexId(id);
     setReviewMessage(null);
     try {
