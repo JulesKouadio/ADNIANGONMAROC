@@ -1044,7 +1044,7 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     try {
       await setDoc(doc(db, 'teams', teamId), teamPayload);
-      await updateHost(leader.id, { teamId });
+      await updateHost(leader.id, { teamId, teamName: teamPayload.name });
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `teams/${teamId}`);
     }
@@ -1087,11 +1087,11 @@ export const ChurchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (existing.leaderId !== nextLeader.id) {
         const oldLeader = hosts.find((h) => h.id === existing.leaderId);
         if (oldLeader) {
-          await updateHost(oldLeader.id, { teamId: '' });
+          await updateHost(oldLeader.id, { teamId: '', teamName: '' });
         }
       }
 
-      await updateHost(nextLeader.id, { teamId });
+      await updateHost(nextLeader.id, { teamId, teamName: nextTeam.name });
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `teams/${teamId}`);
     }
