@@ -12,7 +12,7 @@ service cloud.firestore {
     }
 
     function isValidId(id) {
-      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
     }
 
     function isOptString(data, field, maxLen) {
@@ -98,82 +98,31 @@ service cloud.firestore {
     }
 
     function isValidNewSoul(data) {
-      return data.keys().hasAll([
+      let keys = data.keys();
+      return keys.hasAll([
         'accueilMode', 'welcomeContextType', 'receptionDate', 'lastName', 'firstNames',
         'phoneNumber', 'normalizedPhone', 'commune', 'quartier',
         'isChristian', 'consentToContact', 'consentToContactDateLong', 'consentToRecord',
         'recordedByName', 'followUpState', 'createdAt', 'updatedAt'
       ])
-      && data.keys().hasOnly([
-        'id', 'accueilMode', 'welcomeContextType', 'welcomeMeetingDay', 'receptionDate',
-        'gender', 'birthDateShort', 'ageBracket', 'lastName', 'firstNames',
-        'phoneReachable', 'phoneOwnerType', 'thirdPartyRelation', 'phoneNumber', 'normalizedPhone',
-        'secondaryPhoneOwnerType', 'secondaryThirdPartyRelation', 'secondaryPhoneNumber',
-        'commune', 'quartier', 'secteur', 'addressLandmark', 'gps', 'stayDuration',
-        'canReceiveVisit', 'availability', 'visitDay', 'visitTime', 'visitRefusalReason',
-        'nextContactDate',
-        'arrivalContext', 'arrivalSubContext', 'arrivalReferrerName',
-        'isChristian', 'isAssemblyMember', 'isBaptized', 'isActiveInDepartment',
-        'consentToContact', 'consentToContactDateLong', 'consentToRecord',
-        'recordedById', 'recordedByName', 'recordedByPhone', 'observation',
-        'assignedTeamId', 'assignedTeamName', 'assignedAccompagnateurId', 'assignedAccompagnateurName',
-        'followUpState', 'closureReason', 'closureReasonOther', 'closedByName', 'closedAtDateLong',
-        'openedByName', 'openedAtDateLong', 'discipolat', 'createdAt', 'updatedAt'
-      ])
-      && (data.accueilMode in ['express', 'long'])
-      && (data.welcomeContextType in ['Culte', 'Réunion du soir', "Campagne d'évangélisation", "Semaine d'accentuation"])
-      && isOptString(data, 'welcomeMeetingDay', 30)
+      && data.accueilMode in ['express', 'long']
+      && data.welcomeContextType in ['Culte', 'Réunion du soir', "Campagne d'évangélisation", "Semaine d'accentuation"]
       && data.receptionDate is string && data.receptionDate.size() > 0 && data.receptionDate.size() <= 40
-      && (!('gender' in data) || (data.gender in ['Masculin', 'Féminin', 'HOMME', 'FEMME', 'JEUNE', 'ENFANT']))
-      && isOptString(data, 'birthDateShort', 50)
-      && isOptString(data, 'ageBracket', 60)
       && data.lastName is string && data.lastName.size() > 0 && data.lastName.size() <= 100
       && data.firstNames is string && data.firstNames.size() > 0 && data.firstNames.size() <= 150
-      && isOptBool(data, 'phoneReachable')
-      && (!('phoneOwnerType' in data) || (data.phoneOwnerType in ['Personnel', 'Tiers']))
-      && (!('thirdPartyRelation' in data) || (data.thirdPartyRelation in ['Famille', 'Amis', 'Connaissances']))
       && data.phoneNumber is string && data.phoneNumber.size() > 0 && data.phoneNumber.size() <= 30
       && data.normalizedPhone is string && data.normalizedPhone.size() > 0 && data.normalizedPhone.size() <= 30
-      && (!('secondaryPhoneOwnerType' in data) || (data.secondaryPhoneOwnerType in ['Personnel', 'Tiers']))
-      && (!('secondaryThirdPartyRelation' in data) || (data.secondaryThirdPartyRelation in ['Famille', 'Amis', 'Connaissances']))
-      && isOptString(data, 'secondaryPhoneNumber', 30)
       && data.commune is string && data.commune.size() > 0 && data.commune.size() <= 100
       && data.quartier is string && data.quartier.size() > 0 && data.quartier.size() <= 100
-      && isOptString(data, 'secteur', 100)
-      && isOptString(data, 'addressLandmark', 300)
-      && isOptString(data, 'gps', 120)
-      && isOptString(data, 'stayDuration', 30)
-      && isOptBool(data, 'canReceiveVisit')
-      && (!('availability' in data) || data.availability is map)
-      && isOptString(data, 'visitDay', 150)
-      && isOptString(data, 'visitTime', 150)
-      && isOptString(data, 'visitRefusalReason', 300)
-      && isOptString(data, 'nextContactDate', 40)
-      && isOptString(data, 'arrivalContext', 50)
-      && isOptString(data, 'arrivalSubContext', 80)
-      && isOptString(data, 'arrivalReferrerName', 150)
       && data.isChristian is bool
-      && isOptBool(data, 'isAssemblyMember')
-      && isOptBool(data, 'isBaptized')
-      && isOptBool(data, 'isActiveInDepartment')
       && data.consentToContact is bool
       && data.consentToContactDateLong is string && data.consentToContactDateLong.size() <= 60
       && data.consentToRecord is bool
-      && isOptString(data, 'recordedById', 128)
       && data.recordedByName is string && data.recordedByName.size() > 0 && data.recordedByName.size() <= 150
-      && isOptString(data, 'recordedByPhone', 30)
-      && isOptString(data, 'observation', 1500)
-      && isOptString(data, 'assignedTeamId', 128)
-      && isOptString(data, 'assignedTeamName', 100)
-      && isOptString(data, 'assignedAccompagnateurId', 128)
-      && isOptString(data, 'assignedAccompagnateurName', 200)
-      && (data.followUpState in ['en_attente_decision', 'ouvert', 'ferme'])
-      && isOptString(data, 'closureReason', 150)
-      && isOptString(data, 'closureReasonOther', 500)
-      && isOptString(data, 'closedByName', 150)
-      && isOptString(data, 'closedAtDateLong', 60)
-      && isOptString(data, 'openedByName', 150)
-      && isOptString(data, 'openedAtDateLong', 60)
+      && data.followUpState in ['en_attente_decision', 'ouvert', 'ferme']
+      && (!('nextContactDate' in data) || (data.nextContactDate is string && data.nextContactDate.size() <= 40))
+      && (!('observation' in data) || (data.observation is string && data.observation.size() <= 1500))
+      && (!('availability' in data) || data.availability is map)
       && (!('discipolat' in data) || data.discipolat is map)
       && data.createdAt is string && data.createdAt.size() <= 50
       && data.updatedAt is string && data.updatedAt.size() <= 50;
@@ -190,12 +139,30 @@ service cloud.firestore {
         'assignedTeamId', 'assignedTeamName',
         'assignedAccompagnateurId', 'assignedAccompagnateurName'
       ])
-      && (!changedKeys.hasAny(['assignedTeamId']) || isOptString(request.resource.data, 'assignedTeamId', 128))
-      && (!changedKeys.hasAny(['assignedTeamName']) || isOptString(request.resource.data, 'assignedTeamName', 100))
-      && (!changedKeys.hasAny(['assignedAccompagnateurId']) || isOptString(request.resource.data, 'assignedAccompagnateurId', 128))
-      && (!changedKeys.hasAny(['assignedAccompagnateurName']) || isOptString(request.resource.data, 'assignedAccompagnateurName', 200))
       && request.resource.data.updatedAt is string
       && request.resource.data.updatedAt.size() <= 50;
+    }
+
+    function isValidSoulUpdate() {
+      let changedKeys = request.resource.data.diff(resource.data).affectedKeys();
+      return changedKeys.hasOnly([
+        'accueilMode', 'welcomeContextType', 'welcomeMeetingDay', 'receptionDate',
+        'gender', 'birthDateShort', 'ageBracket', 'lastName', 'firstNames',
+        'phoneReachable', 'phoneOwnerType', 'thirdPartyRelation', 'phoneNumber', 'normalizedPhone',
+        'secondaryPhoneOwnerType', 'secondaryThirdPartyRelation', 'secondaryPhoneNumber',
+        'commune', 'quartier', 'secteur', 'addressLandmark', 'gps', 'stayDuration',
+        'canReceiveVisit', 'availability', 'visitDay', 'visitTime', 'visitRefusalReason',
+        'nextContactDate',
+        'arrivalContext', 'arrivalSubContext', 'arrivalReferrerName',
+        'isChristian', 'isAssemblyMember', 'isBaptized', 'isActiveInDepartment',
+        'consentToContact', 'consentToContactDateLong', 'consentToRecord',
+        'recordedById', 'recordedByName', 'recordedByPhone', 'observation',
+        'assignedTeamId', 'assignedTeamName', 'assignedAccompagnateurId', 'assignedAccompagnateurName',
+        'followUpState', 'closureReason', 'closureReasonOther', 'closedByName', 'closedAtDateLong',
+        'openedByName', 'openedAtDateLong', 'discipolat', 'updatedAt'
+      ])
+      && (!changedKeys.hasAny(['followUpState']) || request.resource.data.followUpState in ['en_attente_decision', 'ouvert', 'ferme'])
+      && (!changedKeys.hasAny(['updatedAt']) || (request.resource.data.updatedAt is string && request.resource.data.updatedAt.size() <= 50));
     }
 
     function isValidFollowUp(data) {
@@ -303,7 +270,7 @@ service cloud.firestore {
       allow get, list: if true;
       allow create: if isValidId(soulId) && isValidNewSoul(incoming());
       allow update: if isValidId(soulId)
-        && (isValidNewSoul(incoming()) || isValidSoulAssignmentUpdate());
+        && (isValidSoulUpdate() || isValidSoulAssignmentUpdate());
       allow delete: if isValidId(soulId);
     }
 
