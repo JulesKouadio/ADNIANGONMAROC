@@ -733,9 +733,9 @@ export const TeamsAndHostsManager: React.FC = () => {
                       <div className="font-bold text-slate-900">
                         {h.lastName} {h.firstNames}
                       </div>
-                      {h.birthDateShort && (
+                      {h.createdAt && (
                         <div className="text-[10px] text-slate-500">
-                          {formatShortDateFr(h.birthDateShort)}
+                          Créé le {formatShortDateFr(h.createdAt)}
                         </div>
                       )}
                     </td>
